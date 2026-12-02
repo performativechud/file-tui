@@ -136,22 +136,22 @@ func TestNaming(t *testing.T) {
 	src := filepath.Join(dir, "cat.jpg")
 	_ = os.WriteFile(src, []byte("x"), 0o644)
 
-	out := planSingle(src, "png")
+	out := planSingle(src, "png", nil)
 	if filepath.Base(out) != "file-tui-cat.png" {
 		t.Fatalf("output name: %s", out)
 	}
 	_ = os.WriteFile(out, []byte("x"), 0o644)
-	out2 := planSingle(src, "png")
+	out2 := planSingle(src, "png", nil)
 	if filepath.Base(out2) != "file-tui-cat-2.png" {
 		t.Fatalf("collision name: %s", out2)
 	}
 
-	base := planMultiBase(src, "png")
+	base := planMultiBase(src, "png", nil)
 	if filepath.Base(base) != "file-tui-cat" {
 		t.Fatalf("multi base: %s", base)
 	}
 	_ = os.WriteFile(base+"-1.png", []byte("x"), 0o644)
-	base2 := planMultiBase(src, "png")
+	base2 := planMultiBase(src, "png", nil)
 	if filepath.Base(base2) != "file-tui-cat-2" {
 		t.Fatalf("multi collision base: %s", base2)
 	}

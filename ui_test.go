@@ -28,7 +28,7 @@ func TestOpenFolderSelectsOpener(t *testing.T) {
 }
 
 func TestEmptyViewRenders(t *testing.T) {
-	m := newModel("", fakeTools())
+	m := newModel("", fakeTools(), nil)
 	m.width, m.height = 100, 32
 	v := m.View()
 	if !strings.Contains(v, "drop a file here") {
@@ -41,7 +41,7 @@ func TestReadyViewHidesLockedAndShowsOutput(t *testing.T) {
 	src := filepath.Join(dir, "cat.png")
 	_ = os.WriteFile(src, []byte("\x89PNG\r\n\x1a\n0000"), 0o644)
 
-	m := newModel(src, fakeTools())
+	m := newModel(src, fakeTools(), nil)
 	m.width, m.height = 200, 32
 	v := m.View()
 	if !strings.Contains(v, "convert to") {
@@ -82,7 +82,7 @@ func TestStartRefusesLockedTarget(t *testing.T) {
 
 	tools := fakeTools()
 	delete(tools.Magick, "WEBP")
-	m := newModel(src, tools)
+	m := newModel(src, tools, nil)
 	m.showLocked = true
 	m.rebuild()
 	for i, tg := range m.targets {
@@ -121,7 +121,7 @@ func TestHitboxRowsMatchRenderedRows(t *testing.T) {
 	_ = os.WriteFile(src, []byte("\x89PNG\r\n\x1a\n0000"), 0o644)
 
 	for _, sz := range [][2]int{{120, 40}, {100, 32}, {80, 24}} {
-		m := newModel(src, fakeTools())
+		m := newModel(src, fakeTools(), nil)
 		m.width, m.height = sz[0], sz[1]
 		lines := strings.Split(m.View(), "\n")
 		if len(m.hits) == 0 {
@@ -151,7 +151,7 @@ func TestRunningViewRendersProgressAndWorkingStatus(t *testing.T) {
 	src := filepath.Join(dir, "cat.png")
 	_ = os.WriteFile(src, []byte("\x89PNG\r\n\x1a\n0000"), 0o644)
 
-	m := newModel(src, fakeTools())
+	m := newModel(src, fakeTools(), nil)
 	m.width, m.height = 100, 32
 	m.st = stRunning
 	m.prog = Progress{Percent: 50, Label: "JPG"}
@@ -173,7 +173,7 @@ func TestDoneViewRendersResult(t *testing.T) {
 	src := filepath.Join(dir, "cat.png")
 	_ = os.WriteFile(src, []byte("\x89PNG\r\n\x1a\n0000"), 0o644)
 
-	m := newModel(src, fakeTools())
+	m := newModel(src, fakeTools(), nil)
 	m.width, m.height = 100, 32
 	m.st = stDone
 	m.res = Result{Out: filepath.Join(dir, "file-tui-cat.jpg"), Size: 1234, Elapsed: 250 * time.Millisecond}
@@ -195,7 +195,7 @@ func TestErrorViewRendersError(t *testing.T) {
 	src := filepath.Join(dir, "cat.png")
 	_ = os.WriteFile(src, []byte("\x89PNG\r\n\x1a\n0000"), 0o644)
 
-	m := newModel(src, fakeTools())
+	m := newModel(src, fakeTools(), nil)
 	m.width, m.height = 100, 32
 	m.st = stError
 	m.errText = "magick: no such file"
@@ -214,7 +214,7 @@ func TestResetClearsAllState(t *testing.T) {
 	src := filepath.Join(dir, "cat.png")
 	_ = os.WriteFile(src, []byte("\x89PNG\r\n\x1a\n0000"), 0o644)
 
-	m := newModel(src, fakeTools())
+	m := newModel(src, fakeTools(), nil)
 	m.width, m.height = 100, 32
 	m.toast("transient message")
 	m.st = stDone
@@ -243,7 +243,7 @@ func TestResetClearsAllState(t *testing.T) {
 
 // TestToastLifecycle verifies toast sets text and expiry, then clears on timeout.
 func TestToastLifecycle(t *testing.T) {
-	m := newModel("", fakeTools())
+	m := newModel("", fakeTools(), nil)
 	m.width, m.height = 100, 32
 	m.toast("hello toast")
 	if m.toastText != "hello toast" {
@@ -266,7 +266,7 @@ func TestMoveWrapsAround(t *testing.T) {
 	src := filepath.Join(dir, "cat.png")
 	_ = os.WriteFile(src, []byte("\x89PNG\r\n\x1a\n0000"), 0o644)
 
-	m := newModel(src, fakeTools())
+	m := newModel(src, fakeTools(), nil)
 	m.width, m.height = 100, 32
 	if len(m.targets) < 2 {
 		t.Skip("need multiple targets")
@@ -289,7 +289,7 @@ func TestTabTogglesLocked(t *testing.T) {
 	src := filepath.Join(dir, "cat.png")
 	_ = os.WriteFile(src, []byte("\x89PNG\r\n\x1a\n0000"), 0o644)
 
-	m := newModel(src, fakeTools())
+	m := newModel(src, fakeTools(), nil)
 	m.width, m.height = 100, 32
 	if m.showLocked {
 		t.Fatal("showLocked should default to false")
@@ -310,7 +310,7 @@ func TestEscResetsFromReady(t *testing.T) {
 	src := filepath.Join(dir, "cat.png")
 	_ = os.WriteFile(src, []byte("\x89PNG\r\n\x1a\n0000"), 0o644)
 
-	m := newModel(src, fakeTools())
+	m := newModel(src, fakeTools(), nil)
 	m.width, m.height = 100, 32
 	if m.st != stReady {
 		t.Fatalf("expected stReady, got %v", m.st)
@@ -323,7 +323,7 @@ func TestEscResetsFromReady(t *testing.T) {
 
 // TestWindowSizeMsgUpdatesDimensions verifies WindowSizeMsg updates width/height.
 func TestWindowSizeMsgUpdatesDimensions(t *testing.T) {
-	m := newModel("", fakeTools())
+	m := newModel("", fakeTools(), nil)
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
 	if m.width != 120 || m.height != 40 {
 		t.Errorf("dimensions: %dx%d, want 120x40", m.width, m.height)
@@ -337,7 +337,7 @@ func TestNarrowTerminalNoPanic(t *testing.T) {
 	_ = os.WriteFile(src, []byte("\x89PNG\r\n\x1a\n0000"), 0o644)
 
 	for _, sz := range [][2]int{{20, 8}, {34, 12}, {80, 24}, {100, 32}, {200, 60}} {
-		m := newModel(src, fakeTools())
+		m := newModel(src, fakeTools(), nil)
 		m.width, m.height = sz[0], sz[1]
 		func() {
 			defer func() {
@@ -356,7 +356,7 @@ func TestMouseWheelMovesSelection(t *testing.T) {
 	src := filepath.Join(dir, "cat.png")
 	_ = os.WriteFile(src, []byte("\x89PNG\r\n\x1a\n0000"), 0o644)
 
-	m := newModel(src, fakeTools())
+	m := newModel(src, fakeTools(), nil)
 	m.width, m.height = 100, 32
 	if len(m.targets) < 2 {
 		t.Skip("need multiple targets")
@@ -378,7 +378,7 @@ func TestMouseClickSelectsRow(t *testing.T) {
 	src := filepath.Join(dir, "cat.png")
 	_ = os.WriteFile(src, []byte("\x89PNG\r\n\x1a\n0000"), 0o644)
 
-	m := newModel(src, fakeTools())
+	m := newModel(src, fakeTools(), nil)
 	m.width, m.height = 100, 32
 	_ = m.View() // populate hits
 	if len(m.hits) == 0 {
@@ -399,7 +399,7 @@ func TestHitboxNarrowTerminals(t *testing.T) {
 	_ = os.WriteFile(src, []byte("\x89PNG\r\n\x1a\n0000"), 0o644)
 
 	for _, sz := range [][2]int{{20, 24}, {34, 12}, {50, 24}, {160, 50}} {
-		m := newModel(src, fakeTools())
+		m := newModel(src, fakeTools(), nil)
 		m.width, m.height = sz[0], sz[1]
 		lines := strings.Split(m.View(), "\n")
 		if len(m.hits) == 0 {
@@ -422,7 +422,7 @@ func TestCtrlCCancelsDuringRunning(t *testing.T) {
 	src := filepath.Join(dir, "cat.png")
 	_ = os.WriteFile(src, []byte("\x89PNG\r\n\x1a\n0000"), 0o644)
 
-	m := newModel(src, fakeTools())
+	m := newModel(src, fakeTools(), nil)
 	m.width, m.height = 100, 32
 	m.st = stRunning
 	m.cancel = func() {} // simulate cancel available
@@ -434,7 +434,7 @@ func TestCtrlCCancelsDuringRunning(t *testing.T) {
 
 // TestCtrlCQuitsOutsideRunning verifies Ctrl+C quits when not running.
 func TestCtrlCQuitsOutsideRunning(t *testing.T) {
-	m := newModel("", fakeTools())
+	m := newModel("", fakeTools(), nil)
 	m.width, m.height = 100, 32
 	cmd := m.key(tea.KeyMsg{Type: tea.KeyCtrlC})
 	if cmd == nil {
@@ -623,7 +623,7 @@ func TestAutocompleteTabCompletion(t *testing.T) {
 	dir := t.TempDir()
 	_ = os.MkdirAll(filepath.Join(dir, "Documents"), 0o755)
 
-	m := newModel("", fakeTools())
+	m := newModel("", fakeTools(), nil)
 	m.width, m.height = 100, 32
 	m.in = dir + "/Doc"
 	m.suggestions = autocomplete(m.in)
@@ -649,7 +649,7 @@ func TestAutocompleteUpDownNavigation(t *testing.T) {
 		_ = os.MkdirAll(filepath.Join(dir, "dir"+string(rune('a'+i))), 0o755)
 	}
 
-	m := newModel("", fakeTools())
+	m := newModel("", fakeTools(), nil)
 	m.width, m.height = 100, 32
 	m.in = dir + "/"
 	m.suggestions = autocomplete(m.in)
@@ -674,7 +674,7 @@ func TestAutocompleteEscDismissal(t *testing.T) {
 	dir := t.TempDir()
 	_ = os.MkdirAll(filepath.Join(dir, "subdir"), 0o755)
 
-	m := newModel("", fakeTools())
+	m := newModel("", fakeTools(), nil)
 	m.width, m.height = 100, 32
 	m.in = dir + "/"
 	m.suggestions = autocomplete(m.in)
@@ -694,7 +694,7 @@ func TestAutocompleteEnterOnDirectory(t *testing.T) {
 	dir := t.TempDir()
 	_ = os.MkdirAll(filepath.Join(dir, "subdir"), 0o755)
 
-	m := newModel("", fakeTools())
+	m := newModel("", fakeTools(), nil)
 	m.width, m.height = 100, 32
 	m.in = dir + "/sub"
 	m.suggestions = autocomplete(m.in)

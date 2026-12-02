@@ -39,14 +39,39 @@ func srcBase(p string) string {
 	return strings.TrimSuffix(base, filepath.Ext(base))
 }
 
-func planSingle(src, ext string) string {
+func planSingle(src, ext string, cfg *Config) string {
 	dir := filepath.Dir(src)
-	out := filepath.Join(dir, "file-tui-"+srcBase(src)+"."+ext)
+	if cfg != nil {
+		if outDir := cfg.GetOutputDir(); outDir != "" {
+			dir = outDir
+		}
+	}
+	baseName := srcBase(src)
+	var out string
+	var template string
+	if cfg != nil && cfg.Output.Naming != "" {
+		// Use custom naming template
+		now := time.Now()
+		date := now.Format("20060102")
+		timeStr := now.Format("150405")
+		// Simple hash from source path for uniqueness
+		hash := fmt.Sprintf("%08x", len(src))
+		template = cfg.ResolveNamingTemplate(baseName, ext, date, timeStr, hash)
+		out = filepath.Join(dir, template)
+	} else {
+		out = filepath.Join(dir, "file-tui-"+baseName+"."+ext)
+	}
 	if _, err := os.Stat(out); os.IsNotExist(err) {
 		return out
 	}
 	for i := 2; ; i++ {
-		cand := filepath.Join(dir, fmt.Sprintf("file-tui-%s-%d.%s", srcBase(src), i, ext))
+		var cand string
+		if cfg != nil && cfg.Output.Naming != "" {
+			// For collision with custom template, append -N
+			cand = filepath.Join(dir, fmt.Sprintf("%s-%d", strings.TrimSuffix(template, "."+ext), i))
+		} else {
+			cand = filepath.Join(dir, fmt.Sprintf("file-tui-%s-%d.%s", baseName, i, ext))
+		}
 		if _, err := os.Stat(cand); os.IsNotExist(err) {
 			return cand
 		}
@@ -54,9 +79,26 @@ func planSingle(src, ext string) string {
 }
 
 // planMultiBase returns the pdftoppm base. Output files are <base>-<page>.<ext>.
-func planMultiBase(src, ext string) string {
+func planMultiBase(src, ext string, cfg *Config) string {
 	dir := filepath.Dir(src)
-	base := filepath.Join(dir, "file-tui-"+srcBase(src))
+	if cfg != nil {
+		if outDir := cfg.GetOutputDir(); outDir != "" {
+			dir = outDir
+		}
+	}
+	baseName := srcBase(src)
+	var base string
+	if cfg != nil && cfg.Output.Naming != "" {
+		now := time.Now()
+		date := now.Format("20060102")
+		timeStr := now.Format("150405")
+		hash := fmt.Sprintf("%08x", len(src))
+		template := cfg.ResolveNamingTemplate(baseName, ext, date, timeStr, hash)
+		// For multi-page, the base is the template without the extension
+		base = filepath.Join(dir, strings.TrimSuffix(template, "."+ext))
+	} else {
+		base = filepath.Join(dir, "file-tui-"+baseName)
+	}
 	used := func(b string) bool {
 		m, _ := filepath.Glob(b + "-*." + ext)
 		return len(m) > 0
@@ -72,15 +114,15 @@ func planMultiBase(src, ext string) string {
 	}
 }
 
-func planFor(src string, t Target) (out, base string) {
+func planFor(src string, t Target, cfg *Config) (out, base string) {
 	if t.Multi {
-		base = planMultiBase(src, t.Ext)
+		base = planMultiBase(src, t.Ext, cfg)
 		return base + "-1." + t.Ext, base
 	}
-	return planSingle(src, t.Ext), ""
+	return planSingle(src, t.Ext, cfg), ""
 }
 
-func convert(ctx context.Context, src string, k Kind, t Target, out, base string, emit func(Progress)) (Result, error) {
+func convert(ctx context.Context, src string, k Kind, t Target, out, base string, emit func(Progress), cfg *Config) (Result, error) {
 	start := time.Now()
 	if emit == nil {
 		emit = func(Progress) {}
@@ -110,7 +152,7 @@ func convert(ctx context.Context, src string, k Kind, t Target, out, base string
 			ffmpegProgress(line, dur, emit)
 		})
 	case "archive":
-		err = convertArchive(ctx, src, k, t, out, emit)
+		err = convertArchive(ctx, src, k, t, out, emit, cfg)
 	case "data":
 		err = convertData(src, t, out)
 	case "pandoc":

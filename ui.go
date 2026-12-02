@@ -44,6 +44,7 @@ type hit struct {
 }
 
 type model struct {
+	cfg   *Config
 	tools *Tools
 
 	width, height int
@@ -88,8 +89,11 @@ type model struct {
 	hits []hit
 }
 
-func newModel(initial string, tools *Tools) *model {
-	m := &model{tools: tools, width: 100, height: 32}
+func newModel(initial string, tools *Tools, cfg *Config) *model {
+	if cfg == nil {
+		cfg = DefaultConfig()
+	}
+	m := &model{cfg: cfg, tools: tools, width: 100, height: 32, showLocked: cfg.UI.ShowLockedDefault}
 	if initial != "" {
 		p, err := resolvePath(initial)
 		if err != nil {
@@ -160,7 +164,7 @@ func (m *model) refreshOut() {
 		m.out, m.base = "", ""
 		return
 	}
-	m.out, m.base = planFor(m.src, m.targets[m.sel])
+	m.out, m.base = planFor(m.src, m.targets[m.sel], m.cfg)
 }
 
 func (m *model) move(d int) {
@@ -466,7 +470,7 @@ func (m *model) start() tea.Cmd {
 		m.toast(reason)
 		return nil
 	}
-	out, base := planFor(m.src, t)
+	out, base := planFor(m.src, t, m.cfg)
 	m.out, m.base = out, base
 	m.st = stRunning
 	m.prog = Progress{Percent: -1, Label: toolName(t)}
@@ -483,7 +487,7 @@ func (m *model) start() tea.Cmd {
 			if send != nil {
 				send(progressMsg(p))
 			}
-		})
+		}, m.cfg)
 		return doneMsg{res: res, err: err}
 	}
 }

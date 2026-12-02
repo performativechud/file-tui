@@ -67,7 +67,7 @@ func (b *extractBudget) add(n int64) error {
 // convertArchive extracts the source into a temp directory and repacks it.
 // shortcut: archives are staged on disk, not streamed entry to entry.
 // Upgrade when someone converts multi-gigabyte archives.
-func convertArchive(ctx context.Context, src string, k Kind, t Target, out string, emit func(Progress)) error {
+func convertArchive(ctx context.Context, src string, k Kind, t Target, out string, emit func(Progress), cfg *Config) error {
 	tmp, err := os.MkdirTemp("", "file-tui-arc-")
 	if err != nil {
 		return err
@@ -75,15 +75,18 @@ func convertArchive(ctx context.Context, src string, k Kind, t Target, out strin
 	defer func() { _ = os.RemoveAll(tmp) }()
 
 	emit(Progress{Percent: -1, Label: "reading archive"})
-	if err := extractArchive(ctx, src, k, tmp); err != nil {
+	if err := extractArchive(ctx, src, k, tmp, cfg); err != nil {
 		return err
 	}
 	emit(Progress{Percent: -1, Label: "writing ." + t.Ext})
 	return packArchive(ctx, tmp, t.Ext, out, emit)
 }
 
-func extractArchive(ctx context.Context, src string, k Kind, dst string) error {
+func extractArchive(ctx context.Context, src string, k Kind, dst string, cfg *Config) error {
 	budget := newExtractBudget()
+	if cfg != nil {
+		cfg.ApplyToExtractBudget(budget)
+	}
 	switch k.ID {
 	case "zip":
 		zr, err := zip.OpenReader(src)
