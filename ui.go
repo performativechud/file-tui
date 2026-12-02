@@ -80,6 +80,11 @@ type model struct {
 	selSugg     int
 	suggReqID   int // request ID for stale-result prevention
 
+	// Help state.
+	showHelp  bool
+	helpPulse int // pulse at which help was opened
+	helpPage  int // 0 = empty state, 1 = other modes
+
 	hits []hit
 }
 
@@ -181,6 +186,9 @@ func (m *model) reset() {
 	m.toastText = ""
 	m.toastUntil = time.Time{}
 	m.size = 0
+	m.showHelp = false
+	m.helpPulse = 0
+	m.helpPage = 0
 }
 
 func (m *model) toast(s string) {
@@ -216,6 +224,10 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.toastText != "" && time.Now().After(m.toastUntil) {
 			m.toastText = ""
 		}
+		// Auto-close help after 3 pulses (~330ms).
+		if m.showHelp && m.pulse-m.helpPulse >= 3 {
+			m.showHelp = false
+		}
 		return m, tickCmd()
 	case infoMsg:
 		m.info = msg.text
@@ -250,6 +262,25 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m *model) key(msg tea.KeyMsg) tea.Cmd {
+	// F1 toggles help; auto-closes after a few pulses.
+	if msg.Type == tea.KeyF1 {
+		if !m.showHelp {
+			m.showHelp = true
+			m.helpPulse = m.pulse
+			// Choose page based on current mode.
+			if m.st == stEmpty {
+				m.helpPage = 0
+			} else {
+				m.helpPage = 1
+			}
+		} else {
+			m.showHelp = false
+		}
+	}
+	// Ignore all other keys while help is showing.
+	if m.showHelp {
+		return nil
+	}
 	if msg.Type == tea.KeyCtrlC {
 		// During a running conversion, Ctrl+C cancels instead of quitting so
 		// the footer's "ctrl+c · cancel" hint matches behavior. Outside of
@@ -460,6 +491,12 @@ func (m *model) start() tea.Cmd {
 func (m *model) View() string {
 	m.hits = nil
 	w := m.contentWidth()
+
+	// If help is shown, render it as a centered overlay and return early.
+	if m.showHelp {
+		return m.helpView(w)
+	}
+
 	var lines []string
 	lines = append(lines, m.header(w))
 
@@ -557,6 +594,58 @@ func (m *model) place(frame string) string {
 		m.vOffset = 0
 	}
 	return lipgloss.Place(m.width, h, lipgloss.Center, lipgloss.Center, frame)
+}
+
+// helpView renders a man-page style help overlay with mode-specific shortcuts.
+// Page 0: empty state help. Page 1: ready/running/done/error help.
+func (m *model) helpView(w int) string {
+	var lines []string
+
+	// Title bar with pulsing accent.
+	titleStyle := styleAccent
+	if (m.pulse/3)%2 == 1 {
+		titleStyle = stylePrimary
+	}
+	title := titleStyle.Render("╭─ help ─────────────────────────────╮")
+	lines = append(lines, lipgloss.PlaceHorizontal(w, lipgloss.Center, title))
+
+	if m.helpPage == 0 {
+		// Empty state help.
+		lines = append(lines,
+			lipgloss.PlaceHorizontal(w, lipgloss.Center, styleMuted.Render("│ drop a file or paste a path        │")),
+			lipgloss.PlaceHorizontal(w, lipgloss.Center, styleDim.Render("├──────────────────────────────────────┤")),
+			lipgloss.PlaceHorizontal(w, lipgloss.Center, ""),
+			lipgloss.PlaceHorizontal(w, lipgloss.Center, styleAccent.Render("enter")+styleMuted.Render("  load file")),
+			lipgloss.PlaceHorizontal(w, lipgloss.Center, styleAccent.Render("ctrl+c")+styleMuted.Render("  quit")),
+			lipgloss.PlaceHorizontal(w, lipgloss.Center, ""),
+			lipgloss.PlaceHorizontal(w, lipgloss.Center, styleDim.Render("│ type to filter, tab to complete      │")),
+			lipgloss.PlaceHorizontal(w, lipgloss.Center, styleDim.Render("│ ↑↓ to navigate, esc to clear         │")),
+		)
+	} else {
+		// Ready/Running/Done/Error help.
+		lines = append(lines,
+			lipgloss.PlaceHorizontal(w, lipgloss.Center, styleMuted.Render("│ convert menu                         │")),
+			lipgloss.PlaceHorizontal(w, lipgloss.Center, styleDim.Render("├──────────────────────────────────────┤")),
+			lipgloss.PlaceHorizontal(w, lipgloss.Center, ""),
+			lipgloss.PlaceHorizontal(w, lipgloss.Center, styleAccent.Render("↑↓")+styleMuted.Render("  select target")),
+			lipgloss.PlaceHorizontal(w, lipgloss.Center, styleAccent.Render("enter")+styleMuted.Render("  start conversion")),
+			lipgloss.PlaceHorizontal(w, lipgloss.Center, styleAccent.Render("tab")+styleMuted.Render("  toggle locked targets")),
+			lipgloss.PlaceHorizontal(w, lipgloss.Center, styleAccent.Render("esc")+styleMuted.Render("  new file / cancel")),
+			lipgloss.PlaceHorizontal(w, lipgloss.Center, styleAccent.Render("o")+styleMuted.Render("  open output folder (done)")),
+			lipgloss.PlaceHorizontal(w, lipgloss.Center, styleAccent.Render("r")+styleMuted.Render("  retry (error)")),
+			lipgloss.PlaceHorizontal(w, lipgloss.Center, styleAccent.Render("ctrl+c")+styleMuted.Render("  cancel / quit")),
+			lipgloss.PlaceHorizontal(w, lipgloss.Center, styleAccent.Render("q")+styleMuted.Render("  quit")),
+		)
+	}
+
+	lines = append(lines, "")
+	// Bottom hint.
+	hint := styleDim.Render("press f1 again to close")
+	lines = append(lines, lipgloss.PlaceHorizontal(w, lipgloss.Center, hint))
+	lines = append(lines, lipgloss.PlaceHorizontal(w, lipgloss.Center, titleStyle.Render("╰──────────────────────────────────────╯")))
+
+	frame := strings.Join(lines, "\n")
+	return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, frame)
 }
 
 func (m *model) contentWidth() int {

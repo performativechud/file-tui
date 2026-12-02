@@ -1,1 +1,1 @@
-a terminal based file coverter
+A Go-based file converter.
