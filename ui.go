@@ -414,19 +414,40 @@ func (m *model) key(msg tea.KeyMsg) tea.Cmd {
 			// Accumulate runes into pasteBuf; try to resolve when a pause
 			// is detected (via timer in tickMsg) or a non-path char arrives.
 			if !msg.Paste && len(msg.Runes) > 0 {
-				m.pasteBuf.WriteString(string(msg.Runes))
-				// Reset timer on each new chunk.
-				if m.pasteBufTimer != nil {
-					m.pasteBufTimer.Stop()
-				}
-				m.pasteBufTimer = time.AfterFunc(50*time.Millisecond, func() {
-					if m.send != nil {
-						m.send(tickMsg{}) // trigger tryProcessPasteBuffer
+				// If we're already accumulating a paste buffer, or this chunk
+				// looks like it could be part of a path, accumulate it.
+				// Only fall through to normal input if we're NOT accumulating.
+				if m.pasteBuf.Len() > 0 {
+					// Already accumulating — add to buffer and process.
+					m.pasteBuf.WriteString(string(msg.Runes))
+					if m.pasteBufTimer != nil {
+						m.pasteBufTimer.Stop()
 					}
-				})
-				// Also check if this chunk looks like end-of-paste.
-				m.flushPasteBufferIfComplete(msg.Runes)
+					m.pasteBufTimer = time.AfterFunc(50*time.Millisecond, func() {
+						if m.send != nil {
+							m.send(tickMsg{})
+						}
+					})
+					m.flushPasteBufferIfComplete(msg.Runes)
+					return nil // Don't leak paste chars into m.in
+				}
+				text := string(msg.Runes)
+				if strings.ContainsAny(text, "/~") || strings.HasPrefix(strings.ToLower(text), "f") {
+					// Looks like start of a path — start accumulating.
+					m.pasteBuf.WriteString(text)
+					if m.pasteBufTimer != nil {
+						m.pasteBufTimer.Stop()
+					}
+					m.pasteBufTimer = time.AfterFunc(50*time.Millisecond, func() {
+						if m.send != nil {
+							m.send(tickMsg{})
+						}
+					})
+					m.flushPasteBufferIfComplete(msg.Runes)
+					return nil // Don't leak paste chars into m.in
+				}
 			}
+			// Normal typed input (not part of a paste).
 			m.in += strings.ReplaceAll(string(msg.Runes), "\n", " ")
 			m.suggReqID++
 			return fetchSuggestions(m.suggReqID, m.in)
@@ -475,16 +496,33 @@ func (m *model) key(msg tea.KeyMsg) tea.Cmd {
 			}
 		case msg.Type == tea.KeyRunes && !msg.Paste && len(msg.Runes) > 0:
 			// Character-by-character paste accumulation (e.g., Hermes).
-			m.pasteBuf.WriteString(string(msg.Runes))
-			if m.pasteBufTimer != nil {
-				m.pasteBufTimer.Stop()
-			}
-			m.pasteBufTimer = time.AfterFunc(50*time.Millisecond, func() {
-				if m.send != nil {
-					m.send(tickMsg{})
+			if m.pasteBuf.Len() > 0 {
+				m.pasteBuf.WriteString(string(msg.Runes))
+				if m.pasteBufTimer != nil {
+					m.pasteBufTimer.Stop()
 				}
-			})
-			m.flushPasteBufferIfComplete(msg.Runes)
+				m.pasteBufTimer = time.AfterFunc(50*time.Millisecond, func() {
+					if m.send != nil {
+						m.send(tickMsg{})
+					}
+				})
+				m.flushPasteBufferIfComplete(msg.Runes)
+				return nil // Don't process as regular key
+			}
+			text := string(msg.Runes)
+			if strings.ContainsAny(text, "/~") || strings.HasPrefix(strings.ToLower(text), "f") {
+				m.pasteBuf.WriteString(text)
+				if m.pasteBufTimer != nil {
+					m.pasteBufTimer.Stop()
+				}
+				m.pasteBufTimer = time.AfterFunc(50*time.Millisecond, func() {
+					if m.send != nil {
+						m.send(tickMsg{})
+					}
+				})
+				m.flushPasteBufferIfComplete(msg.Runes)
+				return nil // Don't process as regular key
+			}
 		}
 
 	case stRunning:
@@ -1075,10 +1113,17 @@ func (m *model) tryProcessPasteBuffer() {
 	}
 	// Only try if it looks like a path.
 	if len(text) > 3 && (strings.Contains(text, "/") || strings.Contains(text, "~") || strings.HasPrefix(strings.ToLower(text), "file://")) {
-		if p, err := resolvePath(text); err == nil {
-			// Only load if we're in a state that accepts new files.
-			if m.st == stEmpty || m.st == stReady {
-				m.loadResolved(p)
+		p, err := resolvePath(text)
+		if err != nil {
+			// Show toast for errors (e.g., directory dropped) so user gets feedback.
+			m.toast(err.Error())
+			return
+		}
+		// Only load if we're in a state that accepts new files.
+		if m.st == stEmpty || m.st == stReady {
+			m.loadResolved(p)
+			// Send info via command pipeline for consistency.
+			if m.send != nil {
 				m.send(infoMsg{text: probeInfo(p, m.kind, m.tools)})
 			}
 		}
@@ -1089,12 +1134,12 @@ func (m *model) tryProcessPasteBuffer() {
 // the end of a paste (single rune or non-path-like), and processes the
 // buffer if so. This handles pastes sent character-by-character.
 func (m *model) flushPasteBufferIfComplete(runes []rune) {
-	// If this chunk is a single char that doesn't look like part of a path,
-	// or if the buffer already has content and this chunk is the end,
+	// If this chunk doesn't look like part of a path (e.g., space, punctuation),
+	// or if the buffer already has content and this chunk signals end-of-paste,
 	// process the buffer.
 	text := string(runes)
 	isLikelyPathChar := strings.ContainsAny(text, "/~") || strings.HasPrefix(strings.ToLower(text), "f")
-	if m.pasteBuf.Len() > 0 && (!isLikelyPathChar || len(runes) == 1) {
+	if m.pasteBuf.Len() > 0 && !isLikelyPathChar {
 		m.tryProcessPasteBuffer()
 	}
 }
