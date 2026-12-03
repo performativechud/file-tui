@@ -369,6 +369,18 @@ func (m *model) key(msg tea.KeyMsg) tea.Cmd {
 			}
 			return tea.Quit
 		case tea.KeyRunes:
+			// Bracketed paste (drag-and-drop or ctrl+shift+v): resolve
+			// the entire paste as a file path immediately.
+			if msg.Paste && len(msg.Runes) > 0 {
+				m.suggestions = nil
+				p, err := resolvePath(string(msg.Runes))
+				if err != nil {
+					m.toast(err.Error())
+					return nil
+				}
+				m.loadResolved(p)
+				return m.infoCmd()
+			}
 			m.in += strings.ReplaceAll(string(msg.Runes), "\n", " ")
 			m.suggReqID++
 			return fetchSuggestions(m.suggReqID, m.in)
