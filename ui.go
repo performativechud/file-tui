@@ -408,6 +408,15 @@ func (m *model) key(msg tea.KeyMsg) tea.Cmd {
 			m.reset()
 		case msg.Type == tea.KeyRunes && msg.String() == "q":
 			return tea.Quit
+		case msg.Type == tea.KeyRunes && msg.Paste && len(msg.Runes) > 0:
+			// Bracketed paste (drag-and-drop): replace current file.
+			p, err := resolvePath(string(msg.Runes))
+			if err != nil {
+				m.toast(err.Error())
+				return nil
+			}
+			m.loadResolved(p)
+			return m.infoCmd()
 		}
 
 	case stRunning:
