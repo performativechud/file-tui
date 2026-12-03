@@ -87,6 +87,10 @@ type model struct {
 	helpPage  int // 0 = empty state, 1 = other modes
 
 	hits []hit
+
+	// Paste buffer for terminals that send paste character-by-character (e.g., Hermes).
+	pasteBuf    strings.Builder
+	pasteBufTimer *time.Timer
 }
 
 func newModel(initial string, tools *Tools, cfg *Config) *model {
@@ -193,6 +197,12 @@ func (m *model) reset() {
 	m.showHelp = false
 	m.helpPulse = 0
 	m.helpPage = 0
+	// Clear paste buffer.
+	m.pasteBuf.Reset()
+	if m.pasteBufTimer != nil {
+		m.pasteBufTimer.Stop()
+		m.pasteBufTimer = nil
+	}
 }
 
 func (m *model) toast(s string) {
@@ -231,6 +241,10 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// Auto-close help after 3 pulses (~330ms).
 		if m.showHelp && m.pulse-m.helpPulse >= 3 {
 			m.showHelp = false
+		}
+		// Process paste buffer if it has content and timer expired.
+		if m.pasteBufTimer != nil && m.pasteBuf.Len() > 0 {
+			m.tryProcessPasteBuffer()
 		}
 		return m, tickCmd()
 	case infoMsg:
@@ -396,6 +410,23 @@ func (m *model) key(msg tea.KeyMsg) tea.Cmd {
 					// If it fails, fall through to normal input handling.
 				}
 			}
+			// Character-by-character paste accumulation (e.g., Hermes).
+			// Accumulate runes into pasteBuf; try to resolve when a pause
+			// is detected (via timer in tickMsg) or a non-path char arrives.
+			if !msg.Paste && len(msg.Runes) > 0 {
+				m.pasteBuf.WriteString(string(msg.Runes))
+				// Reset timer on each new chunk.
+				if m.pasteBufTimer != nil {
+					m.pasteBufTimer.Stop()
+				}
+				m.pasteBufTimer = time.AfterFunc(50*time.Millisecond, func() {
+					if m.send != nil {
+						m.send(tickMsg{}) // trigger tryProcessPasteBuffer
+					}
+				})
+				// Also check if this chunk looks like end-of-paste.
+				m.flushPasteBufferIfComplete(msg.Runes)
+			}
 			m.in += strings.ReplaceAll(string(msg.Runes), "\n", " ")
 			m.suggReqID++
 			return fetchSuggestions(m.suggReqID, m.in)
@@ -442,6 +473,18 @@ func (m *model) key(msg tea.KeyMsg) tea.Cmd {
 					return m.infoCmd()
 				}
 			}
+		case msg.Type == tea.KeyRunes && !msg.Paste && len(msg.Runes) > 0:
+			// Character-by-character paste accumulation (e.g., Hermes).
+			m.pasteBuf.WriteString(string(msg.Runes))
+			if m.pasteBufTimer != nil {
+				m.pasteBufTimer.Stop()
+			}
+			m.pasteBufTimer = time.AfterFunc(50*time.Millisecond, func() {
+				if m.send != nil {
+					m.send(tickMsg{})
+				}
+			})
+			m.flushPasteBufferIfComplete(msg.Runes)
 		}
 
 	case stRunning:
@@ -1015,4 +1058,43 @@ func openFolder(dir string) {
 	}
 	cmd := exec.Command(opener, dir)
 	_ = cmd.Start()
+}
+
+// tryProcessPasteBuffer attempts to resolve the accumulated paste buffer
+// as a file path. Called when the paste buffer timer expires (after a
+// short pause in incoming runes), indicating a paste may be complete.
+func (m *model) tryProcessPasteBuffer() {
+	if m.pasteBufTimer != nil {
+		m.pasteBufTimer.Stop()
+		m.pasteBufTimer = nil
+	}
+	text := m.pasteBuf.String()
+	m.pasteBuf.Reset()
+	if text == "" {
+		return
+	}
+	// Only try if it looks like a path.
+	if len(text) > 3 && (strings.Contains(text, "/") || strings.Contains(text, "~") || strings.HasPrefix(strings.ToLower(text), "file://")) {
+		if p, err := resolvePath(text); err == nil {
+			// Only load if we're in a state that accepts new files.
+			if m.st == stEmpty || m.st == stReady {
+				m.loadResolved(p)
+				m.send(infoMsg{text: probeInfo(p, m.kind, m.tools)})
+			}
+		}
+	}
+}
+
+// flushPasteBufferIfComplete checks if the current rune chunk might be
+// the end of a paste (single rune or non-path-like), and processes the
+// buffer if so. This handles pastes sent character-by-character.
+func (m *model) flushPasteBufferIfComplete(runes []rune) {
+	// If this chunk is a single char that doesn't look like part of a path,
+	// or if the buffer already has content and this chunk is the end,
+	// process the buffer.
+	text := string(runes)
+	isLikelyPathChar := strings.ContainsAny(text, "/~") || strings.HasPrefix(strings.ToLower(text), "f")
+	if m.pasteBuf.Len() > 0 && (!isLikelyPathChar || len(runes) == 1) {
+		m.tryProcessPasteBuffer()
+	}
 }
