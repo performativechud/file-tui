@@ -381,6 +381,21 @@ func (m *model) key(msg tea.KeyMsg) tea.Cmd {
 				m.loadResolved(p)
 				return m.infoCmd()
 			}
+			// Fallback: some terminals don't send bracketed paste but still
+			// deliver a large pasted chunk as a single KeyRunes. If the text
+			// looks like a file path (contains /, ~, or file://), try it.
+			if !msg.Paste && len(msg.Runes) > 3 {
+				text := string(msg.Runes)
+				if strings.Contains(text, "/") || strings.Contains(text, "~") || strings.HasPrefix(strings.ToLower(text), "file://") {
+					m.suggestions = nil
+					p, err := resolvePath(text)
+					if err == nil {
+						m.loadResolved(p)
+						return m.infoCmd()
+					}
+					// If it fails, fall through to normal input handling.
+				}
+			}
 			m.in += strings.ReplaceAll(string(msg.Runes), "\n", " ")
 			m.suggReqID++
 			return fetchSuggestions(m.suggReqID, m.in)
@@ -417,6 +432,16 @@ func (m *model) key(msg tea.KeyMsg) tea.Cmd {
 			}
 			m.loadResolved(p)
 			return m.infoCmd()
+		case msg.Type == tea.KeyRunes && !msg.Paste && len(msg.Runes) > 3:
+			// Fallback: non-bracketed paste that looks like a path.
+			text := string(msg.Runes)
+			if strings.Contains(text, "/") || strings.Contains(text, "~") || strings.HasPrefix(strings.ToLower(text), "file://") {
+				p, err := resolvePath(text)
+				if err == nil {
+					m.loadResolved(p)
+					return m.infoCmd()
+				}
+			}
 		}
 
 	case stRunning:
