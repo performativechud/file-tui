@@ -30,7 +30,7 @@ func TestConvertImageIntegration(t *testing.T) {
 
 	out := planSingle(src, "webp", nil)
 	res, err := convert(context.Background(), src, kindOf("png"),
-		Target{Ext: "webp", Engine: "magick"}, out, "", nil, nil)
+		Target{Ext: "webp", Engine: "magick"}, out, "", nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +54,7 @@ func TestConvertAudioIntegration(t *testing.T) {
 
 	out := planSingle(src, "mp3", nil)
 	res, err := convert(context.Background(), src, kindOf("wav"),
-		Target{Ext: "mp3", Engine: "ffaudio", Arg: "mp3"}, out, "", nil, nil)
+		Target{Ext: "mp3", Engine: "ffaudio", Arg: "mp3"}, out, "", nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +90,7 @@ func TestArchiveRepackZipToTarGz(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := convert(context.Background(), src, k,
-		Target{Ext: "tar.gz", Engine: "archive"}, out, "", nil, nil); err != nil {
+		Target{Ext: "tar.gz", Engine: "archive"}, out, "", nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -183,7 +183,7 @@ func TestConvertPandocDocxToEpub(t *testing.T) {
 	}
 	out := planSingle(src, "epub", nil)
 	if _, err := convert(context.Background(), src, k,
-		Target{Ext: "epub", Engine: "pandoc"}, out, "", nil, nil); err != nil {
+		Target{Ext: "epub", Engine: "pandoc"}, out, "", nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if fi, err := os.Stat(out); err != nil || fi.Size() == 0 {
@@ -202,7 +202,7 @@ func TestConvertLibreOfficeDocxToPDF(t *testing.T) {
 	src := makeDocx(t, dir)
 	out := planSingle(src, "pdf", nil)
 	if _, err := convert(context.Background(), src, kindOf("docx"),
-		Target{Ext: "pdf", Engine: "libreoffice"}, out, "", nil, nil); err != nil {
+		Target{Ext: "pdf", Engine: "libreoffice"}, out, "", nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	b, err := os.ReadFile(out)
@@ -222,12 +222,12 @@ func TestConvertCalibreEpubToTxt(t *testing.T) {
 	src := makeDocx(t, dir)
 	epub := filepath.Join(dir, "file-tui-note.epub")
 	if _, err := convert(context.Background(), src, kindOf("docx"),
-		Target{Ext: "epub", Engine: "pandoc"}, epub, "", nil, nil); err != nil {
+		Target{Ext: "epub", Engine: "pandoc"}, epub, "", nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	out := planSingle(epub, "txt", nil)
 	if _, err := convert(context.Background(), epub, kindOf("epub"),
-		Target{Ext: "txt", Engine: "calibre"}, out, "", nil, nil); err != nil {
+		Target{Ext: "txt", Engine: "calibre"}, out, "", nil, nil, nil); err != nil {
 		if strings.Contains(err.Error(), "ModuleNotFoundError") || strings.Contains(err.Error(), "No module named") {
 			t.Skip("calibre installation is missing Python dependencies: " + err.Error())
 		}
@@ -259,7 +259,7 @@ func TestArchive7zToTarGz(t *testing.T) {
 	}
 	out := planSingle(arc, "tar.gz", nil)
 	if _, err := convert(context.Background(), arc, k,
-		Target{Ext: "tar.gz", Engine: "archive"}, out, "", nil, nil); err != nil {
+		Target{Ext: "tar.gz", Engine: "archive"}, out, "", nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -331,7 +331,7 @@ func TestConvertVideoToMP4(t *testing.T) {
 
 	out := planSingle(src, "mp4", nil)
 	if _, err := convert(context.Background(), src, kindOf("mkv"),
-		Target{Ext: "mp4", Engine: "ffvideo", Arg: "mp4"}, out, "", nil, nil); err != nil {
+		Target{Ext: "mp4", Engine: "ffvideo", Arg: "mp4"}, out, "", nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	b, err := os.ReadFile(out)
@@ -356,7 +356,7 @@ func TestConvertSRTToVTT(t *testing.T) {
 	}
 	out := planSingle(src, "vtt", nil)
 	if _, err := convert(context.Background(), src, k,
-		Target{Ext: "vtt", Engine: "ffsub", Arg: "vtt"}, out, "", nil, nil); err != nil {
+		Target{Ext: "vtt", Engine: "ffsub", Arg: "vtt"}, out, "", nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	b, err := os.ReadFile(out)
@@ -385,7 +385,7 @@ func TestConvertMarkdownToPDF(t *testing.T) {
 	}
 	out := planSingle(src, "pdf", nil)
 	if _, err := convert(context.Background(), src, kindOf("md"),
-		Target{Ext: "pdf", Engine: "pandoc"}, out, "", nil, nil); err != nil {
+		Target{Ext: "pdf", Engine: "pandoc"}, out, "", nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	b, err := os.ReadFile(out)
@@ -416,11 +416,44 @@ func TestConvertOCRImageToText(t *testing.T) {
 	}
 	out := planSingle(src, "txt", nil)
 	if _, err := convert(context.Background(), src, k,
-		Target{Ext: "txt", Engine: "ocr"}, out, "", nil, nil); err != nil {
+		Target{Ext: "txt", Engine: "ocr"}, out, "", nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	b, err := os.ReadFile(out)
 	if err != nil || !strings.Contains(string(b), "HELLO") {
 		t.Fatalf("bad ocr: %v %q", err, b)
+	}
+}
+
+func TestReorderTargets(t *testing.T) {
+	all := []Target{
+		{Ext: "mp3", Engine: "ffaudio"},
+		{Ext: "webp", Engine: "magick"},
+		{Ext: "mp4", Engine: "ffvideo"},
+	}
+	got := reorderTargets(all, []string{"magick", "ffvideo"})
+	if got[0].Engine != "magick" || got[1].Engine != "ffvideo" || got[2].Engine != "ffaudio" {
+		t.Fatalf("order: %+v", got)
+	}
+	if got := reorderTargets(all, nil); len(got) != len(all) {
+		t.Fatal("nil prefer should keep all targets")
+	}
+}
+
+func TestPresetArgInjection(t *testing.T) {
+	pres := &PresetConfig{
+		MagickArgs: map[string]string{"jpg": "-resize 50%"},
+		FFmpegArgs: map[string]string{"mp3": "-q:a 5"},
+	}
+	if a := magickArgs("s.png", kindOf("png"), Target{Ext: "jpg", Engine: "magick"}, "o.jpg", pres); len(a) < 2 || a[len(a)-3] != "-resize" || a[len(a)-2] != "50%" {
+		t.Fatalf("magick preset args not injected: %v", a)
+	}
+	args, _ := ffmpegArgs(context.Background(), "s.wav", Target{Ext: "mp3", Engine: "ffaudio", Arg: "mp3"}, "o.mp3", pres)
+	if len(args) == 0 {
+		t.Fatal("ffmpeg args empty")
+	}
+	joined := strings.Join(args, " ")
+	if !strings.Contains(joined, "-q:a") || !strings.Contains(joined, "5") {
+		t.Fatalf("ffmpeg preset args not injected: %s", joined)
 	}
 }

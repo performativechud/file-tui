@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"time"
 
@@ -60,6 +61,8 @@ type model struct {
 	targets    []Target
 	sel        int
 	showLocked bool
+	compact    bool // denser target list for small terminals
+	preset     *PresetConfig // active conversion preset
 
 	st         uiState
 	out        string
@@ -98,18 +101,20 @@ func newModel(initial string, tools *Tools, cfg *Config) *model {
 		cfg = DefaultConfig()
 	}
 	m := &model{cfg: cfg, tools: tools, width: 100, height: 32, showLocked: cfg.UI.ShowLockedDefault}
+	applyTheme(cfg.UI.Theme)
+	m.compact = cfg.UI.CompactMode
 	if initial != "" {
 		p, err := resolvePath(initial)
 		if err != nil {
 			m.toast(err.Error())
 		} else {
-			m.loadResolved(p)
+			m.loadResolved(p, nil)
 		}
 	}
 	return m
 }
 
-func (m *model) loadResolved(p string) {
+func (m *model) loadResolved(p string, preset *PresetConfig) {
 	k, err := detectFile(p)
 	if err != nil {
 		m.toast("cannot read: " + err.Error())
@@ -126,13 +131,63 @@ func (m *model) loadResolved(p string) {
 	}
 	m.src, m.kind = p, k
 	m.size = fi.Size()
-	m.all = targetsFor(k, m.tools)
+	m.all = reorderTargets(targetsFor(k, m.tools), m.cfg.Tools.Prefer)
+	m.preset = preset
+	if preset != nil && len(preset.Targets) > 0 {
+		m.filterPresetTargets()
+	}
 	m.showLocked = false
 	m.rebuild()
 	m.st = stReady
 	m.errText = ""
 	m.in = p
 	m.prog = Progress{Percent: -1}
+}
+
+// filterPresetTargets keeps only targets whose extension is in the preset.
+func (m *model) filterPresetTargets() {
+	if m.preset == nil || len(m.preset.Targets) == 0 {
+		return
+	}
+	filtered := m.all[:0]
+	presetTargets := make(map[string]bool)
+	for _, t := range m.preset.Targets {
+		presetTargets[t] = true
+	}
+	for _, t := range m.all {
+		if presetTargets[t.Ext] {
+			filtered = append(filtered, t)
+		}
+	}
+	m.all = filtered
+}
+
+// reorderTargets ranks targets whose engine appears in prefer earlier in the
+// list; engines not listed keep their relative order after listed ones.
+func reorderTargets(all []Target, prefer []string) []Target {
+	if len(prefer) == 0 {
+		return all
+	}
+	rank := make(map[string]int, len(prefer))
+	for i, e := range prefer {
+		rank[e] = i
+	}
+	sorted := append([]Target(nil), all...)
+	sort.SliceStable(sorted, func(i, j int) bool {
+		ri, oki := rank[sorted[i].Engine]
+		rj, okj := rank[sorted[j].Engine]
+		if oki && okj {
+			return ri < rj
+		}
+		if oki {
+			return true
+		}
+		if okj {
+			return false
+		}
+		return false
+	})
+	return sorted
 }
 
 // size is kept apart from Result so the card can show it before converting.
@@ -183,6 +238,7 @@ func (m *model) reset() {
 	m.src, m.kind, m.info = "", Kind{}, ""
 	m.all, m.targets, m.sel = nil, nil, 0
 	m.showLocked = false
+	m.preset = nil
 	m.st = stEmpty
 	m.in = ""
 	m.suggestions = nil
@@ -344,7 +400,7 @@ func (m *model) key(msg tea.KeyMsg) tea.Cmd {
 						m.toast(err.Error())
 						return nil
 					}
-					m.loadResolved(p)
+					m.loadResolved(p, m.preset)
 					m.suggestions = nil
 					return m.infoCmd()
 				}
@@ -353,7 +409,7 @@ func (m *model) key(msg tea.KeyMsg) tea.Cmd {
 					m.toast(err.Error())
 					return nil
 				}
-				m.loadResolved(p)
+				m.loadResolved(p, m.preset)
 				m.suggestions = nil
 				return m.infoCmd()
 			}
@@ -365,7 +421,7 @@ func (m *model) key(msg tea.KeyMsg) tea.Cmd {
 				m.toast(err.Error())
 				return nil
 			}
-			m.loadResolved(p)
+			m.loadResolved(p, m.preset)
 			m.suggestions = nil
 			return m.infoCmd()
 		case tea.KeyBackspace:
@@ -392,7 +448,7 @@ func (m *model) key(msg tea.KeyMsg) tea.Cmd {
 					m.toast(err.Error())
 					return nil
 				}
-				m.loadResolved(p)
+				m.loadResolved(p, m.preset)
 				return m.infoCmd()
 			}
 			// Fallback: some terminals don't send bracketed paste but still
@@ -404,7 +460,7 @@ func (m *model) key(msg tea.KeyMsg) tea.Cmd {
 					m.suggestions = nil
 					p, err := resolvePath(text)
 					if err == nil {
-						m.loadResolved(p)
+						m.loadResolved(p, m.preset)
 						return m.infoCmd()
 					}
 					// If it fails, fall through to normal input handling.
@@ -482,7 +538,7 @@ func (m *model) key(msg tea.KeyMsg) tea.Cmd {
 				m.toast(err.Error())
 				return nil
 			}
-			m.loadResolved(p)
+			m.loadResolved(p, m.preset)
 			return m.infoCmd()
 		case msg.Type == tea.KeyRunes && !msg.Paste && len(msg.Runes) > 3:
 			// Fallback: non-bracketed paste that looks like a path.
@@ -490,7 +546,7 @@ func (m *model) key(msg tea.KeyMsg) tea.Cmd {
 			if strings.Contains(text, "/") || strings.Contains(text, "~") || strings.HasPrefix(strings.ToLower(text), "file://") {
 				p, err := resolvePath(text)
 				if err == nil {
-					m.loadResolved(p)
+					m.loadResolved(p, m.preset)
 					return m.infoCmd()
 				}
 			}
@@ -614,7 +670,7 @@ func (m *model) start() tea.Cmd {
 			if send != nil {
 				send(progressMsg(p))
 			}
-		}, m.cfg)
+		}, m.cfg, m.preset)
 		return doneMsg{res: res, err: err}
 	}
 }
@@ -867,8 +923,12 @@ func (m *model) targetsSection(w int, firstRowY int) string {
 	if maxRows < 3 {
 		maxRows = 3
 	}
-	if maxRows > 12 {
-		maxRows = 12
+	cap := 12
+	if m.compact {
+		cap = m.height - 8
+	}
+	if maxRows > cap {
+		maxRows = cap
 	}
 
 	start := 0
@@ -1005,18 +1065,60 @@ var (
 	colYellow = lipgloss.Color("#e5c07b") // soft yellow
 	colRed    = lipgloss.Color("#e06c75") // muted red
 
-	stylePrimary  = lipgloss.NewStyle().Foreground(colFg)
-	styleMuted    = lipgloss.NewStyle().Foreground(colMuted)
-	styleDim      = lipgloss.NewStyle().Foreground(colDim)
-	styleAccent   = lipgloss.NewStyle().Foreground(colAccent).Bold(true)
-	styleSuccess  = lipgloss.NewStyle().Foreground(colGreen)
-	styleWarning  = lipgloss.NewStyle().Foreground(colYellow)
-	styleError    = lipgloss.NewStyle().Foreground(colRed)
-	styleLabel    = lipgloss.NewStyle().Foreground(colMuted).Bold(true)
-	styleSelected = lipgloss.NewStyle().Foreground(colAccent).Bold(true)
+	stylePrimary  lipgloss.Style
+	styleMuted    lipgloss.Style
+	styleDim      lipgloss.Style
+	styleAccent   lipgloss.Style
+	styleSuccess  lipgloss.Style
+	styleWarning  lipgloss.Style
+	styleError    lipgloss.Style
+	styleLabel    lipgloss.Style
+	styleSelected lipgloss.Style
 
 	spinFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
 )
+
+func init() {
+	rebuildStyles()
+}
+
+type palette struct {
+	fg, muted, dim, accent, green, yellow, red string
+}
+
+// palettes maps a theme name to a color set. Unknown and "auto" fall back to
+// the default dark palette.
+var palettes = map[string]palette{
+	"dark":       {"#d4d4d4", "#858585", "#5c5c5c", "#f5871f", "#4caf50", "#e5c07b", "#e06c75"},
+	"auto":       {"#d4d4d4", "#858585", "#5c5c5c", "#f5871f", "#4caf50", "#e5c07b", "#e06c75"},
+	"light":      {"#2b2b2b", "#6b6b6b", "#9a9a9a", "#c05621", "#2e7d32", "#9a7b1a", "#c0392b"},
+	"catppuccin": {"#cdd6f4", "#a6adc8", "#6c7086", "#fab387", "#a6e3a1", "#f9e2af", "#f38ba8"},
+	"nord":       {"#d8dee9", "#8fbcbb", "#495670", "#88c0d0", "#a3be8c", "#ebcb8b", "#bf616a"},
+	"dracula":    {"#f8f8f2", "#6272a4", "#44475a", "#bd93f9", "#50fa7b", "#f1fa8c", "#ff5555"},
+}
+
+func applyTheme(name string) {
+	p, ok := palettes[name]
+	if !ok {
+		p = palettes["dark"]
+	}
+	colFg, colMuted, colDim = lipgloss.Color(p.fg), lipgloss.Color(p.muted), lipgloss.Color(p.dim)
+	colAccent, colGreen = lipgloss.Color(p.accent), lipgloss.Color(p.green)
+	colYellow, colRed = lipgloss.Color(p.yellow), lipgloss.Color(p.red)
+	rebuildStyles()
+}
+
+func rebuildStyles() {
+	stylePrimary = lipgloss.NewStyle().Foreground(colFg)
+	styleMuted = lipgloss.NewStyle().Foreground(colMuted)
+	styleDim = lipgloss.NewStyle().Foreground(colDim)
+	styleAccent = lipgloss.NewStyle().Foreground(colAccent).Bold(true)
+	styleSuccess = lipgloss.NewStyle().Foreground(colGreen)
+	styleWarning = lipgloss.NewStyle().Foreground(colYellow)
+	styleError = lipgloss.NewStyle().Foreground(colRed)
+	styleLabel = lipgloss.NewStyle().Foreground(colMuted).Bold(true)
+	styleSelected = lipgloss.NewStyle().Foreground(colAccent).Bold(true)
+}
 
 func trunc(s string, w int) string {
 	if w <= 0 {
@@ -1121,7 +1223,7 @@ func (m *model) tryProcessPasteBuffer() {
 		}
 		// Only load if we're in a state that accepts new files.
 		if m.st == stEmpty || m.st == stReady {
-			m.loadResolved(p)
+			m.loadResolved(p, m.preset)
 			// Send info via command pipeline for consistency.
 			if m.send != nil {
 				m.send(infoMsg{text: probeInfo(p, m.kind, m.tools)})

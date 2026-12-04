@@ -104,7 +104,6 @@ completes, the directory is verified against the same limits. This is a
 
 - 7z/RAR relies on external tools; post-extraction verification does not prevent
   resource consumption during extraction.
-- `~user` paths are not expanded (only `~` and `~/`).
 - Multiline paste selects the first existing path.
 - Minimum terminal width: 20 columns.
 - Requires Go 1.24 to build.

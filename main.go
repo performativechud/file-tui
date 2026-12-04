@@ -20,48 +20,6 @@ func main() {
 	createConfig := false
 	presetName := ""
 	stopFlags := false
-
-	for _, a := range os.Args[1:] {
-		if !stopFlags && a == "--" {
-			stopFlags = true
-			continue
-		}
-		if !stopFlags && len(a) > 0 && a[0] == '-' {
-			switch a {
-			case "-h", "--help":
-				printHelp()
-				return
-			case "-v", "--version":
-				fmt.Println("file-tui " + version)
-				return
-			case "-c", "--config":
-				// Next argument is the config path
-				// We'll handle this after the loop
-			case "--create-config":
-				createConfig = true
-			case "--preset":
-				// Next argument is the preset name
-			default:
-				fmt.Fprintf(os.Stderr, "unknown flag: %s\n", a)
-				os.Exit(2)
-			}
-			continue
-		}
-		// Handle flag arguments
-		if len(os.Args) > 1 {
-			// We'll parse properly below
-		}
-		if initial == "" {
-			initial = a
-		}
-	}
-
-	// Proper flag parsing with argument consumption
-	initial = ""
-	configPath = ""
-	createConfig = false
-	presetName = ""
-	stopFlags = false
 	args := os.Args[1:]
 	for i := 0; i < len(args); i++ {
 		a := args[i]
@@ -129,11 +87,11 @@ func main() {
 		os.Exit(1)
 	}
 
-	// Apply preset if specified
+	// Resolve preset if specified
+	var preset *PresetConfig
 	if presetName != "" {
 		if p, ok := cfg.Presets[presetName]; ok {
-			// TODO: apply preset to initial file processing
-			_ = p
+			preset = &p
 		} else {
 			fmt.Fprintf(os.Stderr, "file-tui: preset %q not found\n", presetName)
 			os.Exit(1)
@@ -142,6 +100,12 @@ func main() {
 
 	tools := probeTools()
 	m := newModel(initial, tools, cfg)
+	if initial != "" && preset != nil {
+		p, err := resolvePath(initial)
+		if err == nil {
+			m.loadResolved(p, preset)
+		}
+	}
 	p := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion())
 	m.send = p.Send
 	if _, err := p.Run(); err != nil {

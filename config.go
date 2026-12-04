@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/sha256"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -230,6 +232,10 @@ func (c *Config) ResolveNamingTemplate(srcBase, ext, date, time, hash string) st
 	tmpl = strings.ReplaceAll(tmpl, "{ext}", ext)
 	tmpl = strings.ReplaceAll(tmpl, "{date}", date)
 	tmpl = strings.ReplaceAll(tmpl, "{time}", time)
+	if hash == "" {
+		h := sha256.Sum256([]byte(srcBase + ext + date + time))
+		hash = fmt.Sprintf("%08x", h[:4]) // first 8 chars of SHA256
+	}
 	tmpl = strings.ReplaceAll(tmpl, "{hash}", hash)
 	return tmpl
 }

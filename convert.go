@@ -54,9 +54,8 @@ func planSingle(src, ext string, cfg *Config) string {
 		now := time.Now()
 		date := now.Format("20060102")
 		timeStr := now.Format("150405")
-		// Simple hash from source path for uniqueness
-		hash := fmt.Sprintf("%08x", len(src))
-		template = cfg.ResolveNamingTemplate(baseName, ext, date, timeStr, hash)
+		// Let config generate proper SHA256 hash
+		template = cfg.ResolveNamingTemplate(baseName, ext, date, timeStr, "")
 		out = filepath.Join(dir, template)
 	} else {
 		out = filepath.Join(dir, "file-tui-"+baseName+"."+ext)
@@ -92,8 +91,8 @@ func planMultiBase(src, ext string, cfg *Config) string {
 		now := time.Now()
 		date := now.Format("20060102")
 		timeStr := now.Format("150405")
-		hash := fmt.Sprintf("%08x", len(src))
-		template := cfg.ResolveNamingTemplate(baseName, ext, date, timeStr, hash)
+		// Let config generate proper SHA256 hash
+		template := cfg.ResolveNamingTemplate(baseName, ext, date, timeStr, "")
 		// For multi-page, the base is the template without the extension
 		base = filepath.Join(dir, strings.TrimSuffix(template, "."+ext))
 	} else {
@@ -122,7 +121,7 @@ func planFor(src string, t Target, cfg *Config) (out, base string) {
 	return planSingle(src, t.Ext, cfg), ""
 }
 
-func convert(ctx context.Context, src string, k Kind, t Target, out, base string, emit func(Progress), cfg *Config) (Result, error) {
+func convert(ctx context.Context, src string, k Kind, t Target, out, base string, emit func(Progress), cfg *Config, preset *PresetConfig) (Result, error) {
 	start := time.Now()
 	if emit == nil {
 		emit = func(Progress) {}
@@ -131,7 +130,7 @@ func convert(ctx context.Context, src string, k Kind, t Target, out, base string
 	var err error
 	switch t.Engine {
 	case "magick":
-		err = runCmd(ctx, "magick", magickArgs(src, k, t, out), nil)
+		err = runCmd(ctx, "magick", magickArgs(src, k, t, out, preset), nil)
 	case "pdfimg":
 		args := []string{}
 		switch t.Arg {
@@ -147,7 +146,7 @@ func convert(ctx context.Context, src string, k Kind, t Target, out, base string
 	case "pdftotext":
 		err = runCmd(ctx, "pdftotext", []string{"-layout", src, out}, nil)
 	case "ffvideo", "ffaudio", "ffframe", "ffsub":
-		args, dur := ffmpegArgs(ctx, src, t, out)
+		args, dur := ffmpegArgs(ctx, src, t, out, preset)
 		err = runCmd(ctx, "ffmpeg", args, func(line string) {
 			ffmpegProgress(line, dur, emit)
 		})
@@ -206,7 +205,7 @@ func removeOutputs(out, base string, t Target) {
 	}
 }
 
-func magickArgs(src string, k Kind, t Target, out string) []string {
+func magickArgs(src string, k Kind, t Target, out string, preset *PresetConfig) []string {
 	var a []string
 	if k.Family == "vector" {
 		a = append(a, "-density", "300")
@@ -216,10 +215,16 @@ func magickArgs(src string, k Kind, t Target, out string) []string {
 		// A transparent PNG flattened to JPEG would otherwise turn black.
 		a = append(a, "-background", "white", "-alpha", "remove", "-alpha", "off")
 	}
+	// Apply preset magick args if available
+	if preset != nil && preset.MagickArgs != nil {
+		if args, ok := preset.MagickArgs[t.Ext]; ok && args != "" {
+			a = append(a, strings.Fields(args)...)
+		}
+	}
 	return append(a, out)
 }
 
-func ffmpegArgs(ctx context.Context, src string, t Target, out string) ([]string, float64) {
+func ffmpegArgs(ctx context.Context, src string, t Target, out string, preset *PresetConfig) ([]string, float64) {
 	a := []string{"-hide_banner", "-loglevel", "error", "-nostats", "-progress", "pipe:1", "-y", "-i", src}
 
 	switch t.Engine {
@@ -277,6 +282,12 @@ func ffmpegArgs(ctx context.Context, src string, t Target, out string) ([]string
 			a = append(a, "-c:s", "webvtt")
 		case "ass":
 			a = append(a, "-c:s", "ass")
+		}
+	}
+	// Apply preset ffmpeg args if available.
+	if preset != nil && preset.FFmpegArgs != nil {
+		if args, ok := preset.FFmpegArgs[t.Ext]; ok && args != "" {
+			a = append(a, strings.Fields(args)...)
 		}
 	}
 	a = append(a, out)
