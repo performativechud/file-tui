@@ -78,13 +78,20 @@ func TestAutocompleteUserExpansion(t *testing.T) {
 
 func TestExpandUserDir(t *testing.T) {
 	systemLookup := user.Lookup
+	systemHome := homeDirFunc
 	lookupUserFunc = func(username string) (*user.User, error) {
 		if username == "testuser" {
 			return &user.User{HomeDir: "/home/testuser"}, nil
 		}
 		return systemLookup(username)
 	}
-	defer func() { lookupUserFunc = user.Lookup }()
+	homeDirFunc = func() (string, error) {
+		return "/home/testuser", nil
+	}
+	defer func() {
+		lookupUserFunc = systemLookup
+		homeDirFunc = systemHome
+	}()
 
 	// Test ~user
 	path := expandUserDir("~testuser")
@@ -104,10 +111,10 @@ func TestExpandUserDir(t *testing.T) {
 		t.Errorf("expandUserDir(~invaliduser) = %q, want ~invaliduser (unchanged)", path)
 	}
 
-	// Test ~ alone
+	// Test ~ alone - expands to home directory for filesystem lookup
 	path = expandUserDir("~")
-	if path != "~" {
-		t.Errorf("expandUserDir(~) = %q, want ~", path)
+	if path != "/home/testuser" {
+		t.Errorf("expandUserDir(~) = %q, want /home/testuser", path)
 	}
 
 	// Test ~user with trailing slash: expandUserDir resolves it to home
@@ -127,10 +134,10 @@ func TestAutocompleteSplitPathUser(t *testing.T) {
 		t.Errorf("splitPath(~testuser/file): prefix = %q, want file", prefix)
 	}
 
-	// Test ~user/ prefix
+	// Test ~user/ prefix - trailing slash is stripped from dir part
 	dir, prefix = splitPath("~testuser/")
-	if dir != "~testuser/" {
-		t.Errorf("splitPath(~testuser/): dir = %q, want ~testuser/", dir)
+	if dir != "~testuser" {
+		t.Errorf("splitPath(~testuser/): dir = %q, want ~testuser", dir)
 	}
 	if prefix != "" {
 		t.Errorf("splitPath(~testuser/): prefix = %q, want empty", prefix)

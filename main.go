@@ -99,13 +99,7 @@ func main() {
 	}
 
 	tools := probeTools()
-	m := newModel(initial, tools, cfg)
-	if initial != "" && preset != nil {
-		p, err := resolvePath(initial)
-		if err == nil {
-			m.loadResolved(p, preset)
-		}
-	}
+	m := newModel(initial, tools, cfg, preset)
 	p := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion())
 	m.send = p.Send
 	if _, err := p.Run(); err != nil {

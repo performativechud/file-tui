@@ -96,7 +96,7 @@ type model struct {
 	pasteBufTimer *time.Timer
 }
 
-func newModel(initial string, tools *Tools, cfg *Config) *model {
+func newModel(initial string, tools *Tools, cfg *Config, preset *PresetConfig) *model {
 	if cfg == nil {
 		cfg = DefaultConfig()
 	}
@@ -108,7 +108,7 @@ func newModel(initial string, tools *Tools, cfg *Config) *model {
 		if err != nil {
 			m.toast(err.Error())
 		} else {
-			m.loadResolved(p, nil)
+			m.loadResolved(p, preset)
 		}
 	}
 	return m
@@ -192,6 +192,12 @@ func reorderTargets(all []Target, prefer []string) []Target {
 
 // size is kept apart from Result so the card can show it before converting.
 func (m *model) rebuild() {
+	// Remember the previously selected target's extension to preserve selection.
+	var prevExt string
+	if m.sel >= 0 && m.sel < len(m.targets) {
+		prevExt = m.targets[m.sel].Ext
+	}
+
 	m.targets = nil
 	for _, t := range m.all {
 		if ok, _ := t.Available(m.tools); ok || m.showLocked {
@@ -209,10 +215,21 @@ func (m *model) rebuild() {
 	if m.sel < 0 {
 		m.sel = 0
 	}
-	for i, t := range m.targets {
-		if ok, _ := t.Available(m.tools); ok {
-			m.sel = i
-			break
+	// Try to restore selection to the same extension if it still exists.
+	if prevExt != "" {
+		for i, t := range m.targets {
+			if t.Ext == prevExt {
+				m.sel = i
+				break
+			}
+		}
+	} else {
+		// Fallback: select first available target.
+		for i, t := range m.targets {
+			if ok, _ := t.Available(m.tools); ok {
+				m.sel = i
+				break
+			}
 		}
 	}
 	m.refreshOut()
@@ -488,7 +505,8 @@ func (m *model) key(msg tea.KeyMsg) tea.Cmd {
 					return nil // Don't leak paste chars into m.in
 				}
 				text := string(msg.Runes)
-				if strings.ContainsAny(text, "/~") || strings.HasPrefix(strings.ToLower(text), "f") {
+				// Detect start of a path: contains / or ~, or starts with file://
+				if strings.ContainsAny(text, "/~") || strings.HasPrefix(strings.ToLower(text), "file://") {
 					// Looks like start of a path — start accumulating.
 					m.pasteBuf.WriteString(text)
 					if m.pasteBufTimer != nil {
@@ -566,7 +584,7 @@ func (m *model) key(msg tea.KeyMsg) tea.Cmd {
 				return nil // Don't process as regular key
 			}
 			text := string(msg.Runes)
-			if strings.ContainsAny(text, "/~") || strings.HasPrefix(strings.ToLower(text), "f") {
+			if strings.ContainsAny(text, "/~") || strings.HasPrefix(strings.ToLower(text), "file://") {
 				m.pasteBuf.WriteString(text)
 				if m.pasteBufTimer != nil {
 					m.pasteBufTimer.Stop()
@@ -1240,7 +1258,7 @@ func (m *model) flushPasteBufferIfComplete(runes []rune) {
 	// or if the buffer already has content and this chunk signals end-of-paste,
 	// process the buffer.
 	text := string(runes)
-	isLikelyPathChar := strings.ContainsAny(text, "/~") || strings.HasPrefix(strings.ToLower(text), "f")
+	isLikelyPathChar := strings.ContainsAny(text, "/~") || strings.HasPrefix(strings.ToLower(text), "file://")
 	if m.pasteBuf.Len() > 0 && !isLikelyPathChar {
 		m.tryProcessPasteBuffer()
 	}

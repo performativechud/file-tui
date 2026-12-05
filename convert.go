@@ -66,8 +66,15 @@ func planSingle(src, ext string, cfg *Config) string {
 	for i := 2; ; i++ {
 		var cand string
 		if cfg != nil && cfg.Output.Naming != "" {
-			// For collision with custom template, append -N
-			cand = filepath.Join(dir, fmt.Sprintf("%s-%d", strings.TrimSuffix(template, "."+ext), i))
+			// For collision with custom template, append -N and ensure extension.
+			baseTmpl := strings.TrimSuffix(template, "."+ext)
+			if baseTmpl == template {
+				// Template didn't end with .ext; add it.
+				cand = filepath.Join(dir, fmt.Sprintf("%s-%d.%s", baseTmpl, i, ext))
+			} else {
+				// Template had .ext; we trimmed it.
+				cand = filepath.Join(dir, fmt.Sprintf("%s-%d.%s", baseTmpl, i, ext))
+			}
 		} else {
 			cand = filepath.Join(dir, fmt.Sprintf("file-tui-%s-%d.%s", baseName, i, ext))
 		}

@@ -202,7 +202,7 @@ func subtitleTargets() []Target {
 	}
 }
 
-func archiveTargets(srcArchive bool) []Target {
+func archiveTargets() []Target {
 	return []Target{
 		{Ext: "zip", Label: "ZIP", Desc: "deflate", Engine: "archive", Need: "go"},
 		{Ext: "tar", Label: "TAR", Desc: "uncompressed", Engine: "archive", Need: "go"},
@@ -258,7 +258,7 @@ func targetsFor(k Kind, tools *Tools) []Target {
 	case "subtitle":
 		out = append(out, subtitleTargets()...)
 	case "archive":
-		out = append(out, archiveTargets(true)...)
+		out = append(out, archiveTargets()...)
 		if k.ID == "7z" || k.ID == "rar" {
 			// For 7z/rar sources, add the source extraction requirement to each target
 			// but preserve the target's original requirement (e.g., tar.xz needs xz).

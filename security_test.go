@@ -155,7 +155,7 @@ func TestWriteStreamNoSUID(t *testing.T) {
 
 // TestEmptyStateViewRendersAtNarrowWidth verifies no panic at minimum width.
 func TestEmptyStateViewRendersAtNarrowWidth(t *testing.T) {
-	m := newModel("", fakeTools(), nil)
+	m := newModel("", fakeTools(), nil, nil)
 	m.width, m.height = 20, 8
 	v := m.View()
 	if !strings.Contains(v, "drop a file here") {
@@ -169,7 +169,7 @@ func TestDoneStateViewRendersAtNarrowWidth(t *testing.T) {
 	src := filepath.Join(dir, "cat.png")
 	_ = os.WriteFile(src, []byte("\x89PNG\r\n\x1a\n0000"), 0o644)
 
-	m := newModel(src, fakeTools(), nil)
+	m := newModel(src, fakeTools(), nil, nil)
 	m.width, m.height = 20, 8
 	m.st = stDone
 	m.res = Result{Out: src, Size: 100, Elapsed: 100 * time.Millisecond}
@@ -227,7 +227,7 @@ func TestErrorStateViewRendersAtNarrowWidth(t *testing.T) {
 	src := filepath.Join(dir, "cat.png")
 	_ = os.WriteFile(src, []byte("\x89PNG\r\n\x1a\n0000"), 0o644)
 
-	m := newModel(src, fakeTools(), nil)
+	m := newModel(src, fakeTools(), nil, nil)
 	m.width, m.height = 20, 8
 	m.st = stError
 	m.errText = "magick: no such file"

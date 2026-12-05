@@ -141,7 +141,7 @@ func WriteDefaultConfig(path string) error {
 
 # Output filename template.
 # Placeholders: {name} (source basename without extension), {ext} (target extension),
-# {date} (YYYYMMDD), {time} (HHMMSS), {hash} (first 8 chars of SHA256).
+# {date} (YYYYMMDD), {time} (HHMMSS), {hash} (first 8 chars of SHA256 of name+ext+date+time).
 # naming = "file-tui-{name}.{ext}"
 
 [extraction]

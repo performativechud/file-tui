@@ -37,32 +37,13 @@ func autocomplete(raw string) []suggestion {
 	dir, prefix := splitPath(raw)
 
 	// Expand ~ for filesystem lookup.
-	var lookupDir string
-	if dir == "~" || strings.HasPrefix(dir, "~/") {
-		if home, err := homeDirFunc(); err == nil {
-			if dir == "~" {
-				lookupDir = home
-			} else {
-				lookupDir = filepath.Join(home, dir[2:])
-			}
-		}
-	} else if dir != "" && dir[0] == '~' && !strings.HasPrefix(dir, "~/") {
-		// Handle ~username: dir starts with ~ but isn't ~/ (e.g., "~testuser")
-		username := dir[1:] // strip the leading ~
-		// Strip trailing slash if present for user lookup
-		if username != "" && username[len(username)-1] == '/' {
-			username = username[:len(username)-1]
-		}
-		if u, err := lookupUserFunc(username); err == nil {
-			lookupDir = u.HomeDir
-		} else {
-			// User lookup failed; return no suggestions rather than falling back
-			// to the current directory which would match everything.
+	lookupDir := expandUserDir(dir)
+	if dir != "~" && strings.HasPrefix(dir, "~") && !strings.HasPrefix(dir, "~/") {
+		// expandUserDir returns original on lookup failure; return nil to avoid
+		// falling back to current directory which would match everything.
+		if lookupDir == dir {
 			return nil
 		}
-	} else {
-		// No ~ prefix: use the directory from splitPath
-		lookupDir = dir
 	}
 
 	entries, err := os.ReadDir(lookupDir)
@@ -111,6 +92,7 @@ func autocomplete(raw string) []suggestion {
 // For "~", returns ("~", "").
 // For "~user", returns ("~user", "").
 // For "~user/file", returns ("~user", "file").
+// For "~user/", returns ("~user", "").
 func splitPath(p string) (string, string) {
 	// Handle the special case of "~" alone.
 	if p == "~" {
@@ -121,8 +103,8 @@ func splitPath(p string) (string, string) {
 	if len(p) > 1 && p[0] == '~' && !strings.HasPrefix(p, "~/") {
 		// Handle ~username/ (trailing slash) specially
 		if p[len(p)-1] == '/' {
-			// ~username/ : return ("~username/", "")
-			return p[:len(p)-1] + "/", ""
+			// ~username/ : return ("~user", "")
+			return p[:len(p)-1], ""
 		}
 		// Find the first slash to separate username from path
 		slashIdx := strings.Index(p[1:], "/")
@@ -182,33 +164,51 @@ func joinPath(dir, name string) string {
 // caller can fall back to a relative path lookup (which will then fail to
 // stat and produce no suggestions, rather than crashing).
 func expandUserDir(dir string) string {
-	if dir == "~" {
-		return "~"
-	}
-
-	// Strip the leading ~
-	rest := dir[1:]
-
-	// Find the first / to separate username from path
-	slashIdx := strings.Index(rest, "/")
-	var username, subpath string
-	if slashIdx >= 0 {
-		username = rest[:slashIdx]
-		subpath = rest[slashIdx:] // includes the /
-	} else {
-		username = rest
-		subpath = ""
-	}
-
-	// Look up the user
-	if u, err := lookupUserFunc(username); err == nil {
-		if subpath == "" {
-			return filepath.ToSlash(u.HomeDir)
+	// Handle ~ and ~/
+	if dir == "~" || dir == "~/" {
+		if home, err := homeDirFunc(); err == nil {
+			return home
 		}
-		return filepath.ToSlash(filepath.Join(u.HomeDir, subpath[1:])) // skip leading /
+		return dir
 	}
 
-	// User not found; return original unchanged
+	// Handle ~user, ~user/, ~user/path
+	if len(dir) > 1 && dir[0] == '~' && !strings.HasPrefix(dir, "~/") {
+		// Strip the leading ~
+		rest := dir[1:]
+
+		// Find the first / to separate username from path
+		slashIdx := strings.Index(rest, "/")
+		var username, subpath string
+		if slashIdx >= 0 {
+			username = rest[:slashIdx]
+			subpath = rest[slashIdx:] // includes the /
+		} else {
+			username = rest
+			subpath = ""
+		}
+
+		// Look up the user
+		if u, err := lookupUserFunc(username); err == nil {
+			if subpath == "" {
+				return filepath.ToSlash(u.HomeDir)
+			}
+			return filepath.ToSlash(filepath.Join(u.HomeDir, subpath[1:])) // skip leading /
+		}
+
+		// User not found; return original unchanged
+		return dir
+	}
+
+	// Handle ~/path - expand ~ to home directory
+	if strings.HasPrefix(dir, "~/") {
+		if home, err := homeDirFunc(); err == nil {
+			return filepath.Join(home, dir[2:])
+		}
+		return dir
+	}
+
+	// No ~ prefix
 	return dir
 }
 
