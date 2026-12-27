@@ -14,6 +14,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 )
 
 type uiState int
@@ -61,7 +62,9 @@ type model struct {
 	targets    []Target
 	sel        int
 	showLocked bool
-	compact    bool // denser target list for small terminals
+	compact    bool          // denser target list for small terminals
+	filtering  bool          // "/" filter mode
+	filter     string        // target filter query
 	preset     *PresetConfig // active conversion preset
 
 	st         uiState
@@ -74,7 +77,6 @@ type model struct {
 	toastUntil time.Time
 
 	spin    int
-	pulse   int
 	send    func(tea.Msg)
 	cancel  func()
 	started time.Time
@@ -85,14 +87,13 @@ type model struct {
 	suggReqID   int // request ID for stale-result prevention
 
 	// Help state.
-	showHelp  bool
-	helpPulse int // pulse at which help was opened
-	helpPage  int // 0 = empty state, 1 = other modes
+	showHelp bool
+	helpPage int // 0 = empty state, 1 = other modes
 
 	hits []hit
 
 	// Paste buffer for terminals that send paste character-by-character (e.g., Hermes).
-	pasteBuf    strings.Builder
+	pasteBuf      strings.Builder
 	pasteBufTimer *time.Timer
 }
 
@@ -137,6 +138,8 @@ func (m *model) loadResolved(p string, preset *PresetConfig) {
 		m.filterPresetTargets()
 	}
 	m.showLocked = false
+	m.filtering = false
+	m.filter = ""
 	m.rebuild()
 	m.st = stReady
 	m.errText = ""
@@ -204,6 +207,16 @@ func (m *model) rebuild() {
 			m.targets = append(m.targets, t)
 		}
 	}
+	if q := strings.ToLower(strings.TrimSpace(m.filter)); q != "" {
+		matched := m.targets[:0]
+		for _, t := range m.targets {
+			hay := strings.ToLower(t.Ext + " " + t.Label + " " + t.Desc + " " + toolName(t))
+			if strings.Contains(hay, q) {
+				matched = append(matched, t)
+			}
+		}
+		m.targets = matched
+	}
 	if len(m.targets) == 0 {
 		m.sel = 0
 		m.out = ""
@@ -258,6 +271,8 @@ func (m *model) reset() {
 	m.preset = nil
 	m.st = stEmpty
 	m.in = ""
+	m.filtering = false
+	m.filter = ""
 	m.suggestions = nil
 	m.selSugg = 0
 	m.out, m.base = "", ""
@@ -268,7 +283,6 @@ func (m *model) reset() {
 	m.toastUntil = time.Time{}
 	m.size = 0
 	m.showHelp = false
-	m.helpPulse = 0
 	m.helpPage = 0
 	// Clear paste buffer.
 	m.pasteBuf.Reset()
@@ -307,13 +321,8 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width, m.height = msg.Width, msg.Height
 	case tickMsg:
 		m.spin++
-		m.pulse++
 		if m.toastText != "" && time.Now().After(m.toastUntil) {
 			m.toastText = ""
-		}
-		// Auto-close help after 3 pulses (~330ms).
-		if m.showHelp && m.pulse-m.helpPulse >= 3 {
-			m.showHelp = false
 		}
 		// Process paste buffer if it has content and timer expired.
 		if m.pasteBufTimer != nil && m.pasteBuf.Len() > 0 {
@@ -353,12 +362,11 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m *model) key(msg tea.KeyMsg) tea.Cmd {
-	// F1 toggles help; auto-closes after a few pulses.
-	if msg.Type == tea.KeyF1 {
+	// F1 toggles help everywhere; ? only where it is not path input.
+	helpKey := msg.Type == tea.KeyF1 || (m.st != stEmpty && !m.filtering && msg.Type == tea.KeyRunes && msg.String() == "?")
+	if helpKey {
 		if !m.showHelp {
 			m.showHelp = true
-			m.helpPulse = m.pulse
-			// Choose page based on current mode.
 			if m.st == stEmpty {
 				m.helpPage = 0
 			} else {
@@ -367,9 +375,12 @@ func (m *model) key(msg tea.KeyMsg) tea.Cmd {
 		} else {
 			m.showHelp = false
 		}
+		return nil
 	}
-	// Ignore all other keys while help is showing.
 	if m.showHelp {
+		if msg.Type == tea.KeyEsc {
+			m.showHelp = false
+		}
 		return nil
 	}
 	if msg.Type == tea.KeyCtrlC {
@@ -532,11 +543,73 @@ func (m *model) key(msg tea.KeyMsg) tea.Cmd {
 		}
 
 	case stReady:
+		if m.filtering {
+			switch msg.Type {
+			case tea.KeyUp:
+				m.move(-1)
+			case tea.KeyDown:
+				m.move(1)
+			case tea.KeyEnter:
+				m.filtering = false
+				return m.start()
+			case tea.KeyEsc:
+				if m.filter != "" {
+					m.filter = ""
+					m.rebuild()
+				} else {
+					m.filtering = false
+				}
+			case tea.KeyBackspace:
+				r := []rune(m.filter)
+				if len(r) > 0 {
+					m.filter = string(r[:len(r)-1])
+				}
+				m.rebuild()
+			case tea.KeyCtrlU:
+				m.filter = ""
+				m.rebuild()
+			case tea.KeySpace:
+				m.filter += " "
+				m.rebuild()
+			case tea.KeyRunes:
+				if len(msg.Runes) > 0 {
+					m.filter += strings.ReplaceAll(string(msg.Runes), "\n", " ")
+					m.rebuild()
+				}
+			}
+			return nil
+		}
 		switch {
 		case msg.Type == tea.KeyUp:
 			m.move(-1)
 		case msg.Type == tea.KeyDown:
 			m.move(1)
+		case msg.Type == tea.KeyPgUp:
+			m.move(-8)
+		case msg.Type == tea.KeyPgDown:
+			m.move(8)
+		case msg.Type == tea.KeyHome:
+			m.sel = 0
+			m.refreshOut()
+		case msg.Type == tea.KeyEnd:
+			if len(m.targets) > 0 {
+				m.sel = len(m.targets) - 1
+				m.refreshOut()
+			}
+		case msg.Type == tea.KeyRunes && msg.String() == "j":
+			m.move(1)
+		case msg.Type == tea.KeyRunes && msg.String() == "k":
+			m.move(-1)
+		case msg.Type == tea.KeyRunes && msg.String() == "g":
+			m.sel = 0
+			m.refreshOut()
+		case msg.Type == tea.KeyRunes && msg.String() == "G":
+			if len(m.targets) > 0 {
+				m.sel = len(m.targets) - 1
+				m.refreshOut()
+			}
+		case msg.Type == tea.KeyRunes && msg.String() == "/":
+			m.filtering = true
 		case msg.Type == tea.KeyEnter:
 			return m.start()
 		case msg.Type == tea.KeyTab:
@@ -609,10 +682,10 @@ func (m *model) key(msg tea.KeyMsg) tea.Cmd {
 
 	case stDone:
 		switch {
-		case msg.Type == tea.KeyEsc:
+		case msg.Type == tea.KeyEsc, msg.Type == tea.KeyEnter:
 			m.reset()
 		case msg.Type == tea.KeyRunes && msg.String() == "o":
-			openFolder(filepath.Dir(m.src))
+			openFolder(filepath.Dir(m.res.Out))
 		case msg.Type == tea.KeyRunes && msg.String() == "q":
 			return tea.Quit
 		}
@@ -621,7 +694,7 @@ func (m *model) key(msg tea.KeyMsg) tea.Cmd {
 		switch {
 		case msg.Type == tea.KeyRunes && msg.String() == "r":
 			return m.start()
-		case msg.Type == tea.KeyEsc:
+		case msg.Type == tea.KeyEsc, msg.Type == tea.KeyEnter:
 			m.reset()
 		case msg.Type == tea.KeyRunes && msg.String() == "q":
 			return tea.Quit
@@ -631,7 +704,7 @@ func (m *model) key(msg tea.KeyMsg) tea.Cmd {
 }
 
 func (m *model) mouse(msg tea.MouseMsg) tea.Cmd {
-	if msg.Action != tea.MouseActionPress {
+	if msg.Action != tea.MouseActionPress || m.showHelp {
 		return nil
 	}
 	switch msg.Button {
@@ -702,16 +775,14 @@ func (m *model) View() string {
 		return m.helpView(w)
 	}
 
-	var lines []string
-	lines = append(lines, m.header(w))
+	lines := []string{m.header(w), ""}
 
 	switch m.st {
 	case stEmpty:
 		lines = append(lines, "", m.emptyZone(w), "", m.inputLine(w))
 		if len(m.suggestions) > 0 {
 			lines = append(lines, "")
-			// Window the suggestion list so it never exceeds terminal height.
-			visible := m.height - len(lines) - 4
+			visible := m.height - len(lines) - 5
 			if visible < 3 {
 				visible = 3
 			}
@@ -728,38 +799,33 @@ func (m *model) View() string {
 			}
 			for i := start; i < end; i++ {
 				s := m.suggestions[i]
-				mark := "  "
+				name := s.name
+				plain := "  " + trunc(name, w-4)
 				if i == m.selSugg {
-					mark = "▸ "
+					lines = append(lines, styleSelectedRow.Render(padRight("▸ "+trunc(name, w-4), w)))
+					continue
 				}
-				style := styleMuted
-				if i == m.selSugg {
-					style = styleAccent
-				}
-				lines = append(lines, style.Render(mark+s.name))
+				lines = append(lines, styleMuted.Render(trunc(plain, w)))
 			}
 			if len(m.suggestions) > visible {
-				lines = append(lines, styleMuted.Render(fmt.Sprintf("  %d of %d", m.selSugg+1, len(m.suggestions))))
+				lines = append(lines, styleDim.Render(fmt.Sprintf("  %d of %d", m.selSugg+1, len(m.suggestions))))
 			}
 		}
 	case stDone:
-		lines = append(lines, "")
 		lines = append(lines, m.sourceSection(w)...)
-		lines = append(lines, "", "", m.resultSection(w))
+		lines = append(lines, "", "")
+		lines = append(lines, m.resultSection(w))
 	case stError:
-		lines = append(lines, "")
 		lines = append(lines, m.sourceSection(w)...)
 		lines = append(lines, "", "")
 		firstRowY := lipgloss.Height(strings.Join(lines, "\n"))
 		lines = append(lines, m.targetsSection(w, firstRowY))
-		lines = append(lines, "", styleError.Render("✗  "+trunc(m.errText, w)))
+		lines = append(lines, "", styleError.Render("✗  "+trunc(m.errText, w-3)))
 	default:
-		lines = append(lines, "")
 		lines = append(lines, m.sourceSection(w)...)
 		lines = append(lines, "", "")
 		firstRowY := lipgloss.Height(strings.Join(lines, "\n"))
-		panel := m.targetsSection(w, firstRowY)
-		lines = append(lines, panel)
+		lines = append(lines, m.targetsSection(w, firstRowY))
 		if m.st == stRunning {
 			lines = append(lines, "", m.progressLine(w))
 		} else {
@@ -768,14 +834,12 @@ func (m *model) View() string {
 	}
 
 	if m.toastText != "" {
-		lines = append(lines, "", styleWarning.Render("! "+trunc(m.toastText, w)))
+		lines = append(lines, "", styleWarning.Render("! "+trunc(m.toastText, w-2)))
 	}
-	lines = append(lines, "", "", m.footer(w))
+	lines = append(lines, "", styleDim.Render(strings.Repeat("─", w)), m.footer(w))
 
 	frame := strings.Join(lines, "\n")
-	placed := m.place(frame) // computes and stores vOffset
-	// Adjust hitbox y-coordinates by the vertical centering offset so
-	// mouse clicks land on the correct row after vertical centering.
+	placed := m.place(frame)
 	for i := range m.hits {
 		m.hits[i].y += m.vOffset
 	}
@@ -791,72 +855,65 @@ func (m *model) place(frame string) string {
 	if m.width <= 0 {
 		return frame
 	}
-	// Center the content block both horizontally and vertically within the
-	// available terminal area. lipgloss.Place with Center vertical alignment
-	// handles the vertical offset; we also store it so hitboxes can be adjusted.
-	m.vOffset = (h - fh) / 2
-	if m.vOffset < 0 {
-		m.vOffset = 0
-	}
-	return lipgloss.Place(m.width, h, lipgloss.Center, lipgloss.Center, frame)
+	m.vOffset = 0
+	return lipgloss.Place(m.width, h, lipgloss.Center, lipgloss.Top, frame)
 }
 
-// helpView renders a man-page style help overlay with mode-specific shortcuts.
-// Page 0: empty state help. Page 1: ready/running/done/error help.
+// helpView renders a compact, mode-specific key overlay.
 func (m *model) helpView(w int) string {
-	var lines []string
-
-	// Title bar with pulsing accent.
-	titleStyle := styleAccent
-	if (m.pulse/3)%2 == 1 {
-		titleStyle = stylePrimary
+	key := func(k, desc string) string {
+		return styleAccent.Render(fmt.Sprintf("%-8s", k)) + styleMuted.Render(desc)
 	}
-	title := titleStyle.Render("╭─ help ─────────────────────────────╮")
-	lines = append(lines, lipgloss.PlaceHorizontal(w, lipgloss.Center, title))
-
+	rows := [][2]string{}
 	if m.helpPage == 0 {
-		// Empty state help.
-		lines = append(lines,
-			lipgloss.PlaceHorizontal(w, lipgloss.Center, styleMuted.Render("│ drop a file or paste a path        │")),
-			lipgloss.PlaceHorizontal(w, lipgloss.Center, styleDim.Render("├──────────────────────────────────────┤")),
-			lipgloss.PlaceHorizontal(w, lipgloss.Center, ""),
-			lipgloss.PlaceHorizontal(w, lipgloss.Center, styleAccent.Render("enter")+styleMuted.Render("  load file")),
-			lipgloss.PlaceHorizontal(w, lipgloss.Center, styleAccent.Render("ctrl+c")+styleMuted.Render("  quit")),
-			lipgloss.PlaceHorizontal(w, lipgloss.Center, ""),
-			lipgloss.PlaceHorizontal(w, lipgloss.Center, styleDim.Render("│ type to filter, tab to complete      │")),
-			lipgloss.PlaceHorizontal(w, lipgloss.Center, styleDim.Render("│ ↑↓ to navigate, esc to clear         │")),
-		)
+		rows = [][2]string{
+			{"enter", "load a file"},
+			{"tab", "complete path"},
+			{"↑↓", "browse matches"},
+			{"esc", "clear / quit"},
+			{"ctrl+c", "quit"},
+			{"f1", "close help"},
+		}
 	} else {
-		// Ready/Running/Done/Error help.
-		lines = append(lines,
-			lipgloss.PlaceHorizontal(w, lipgloss.Center, styleMuted.Render("│ convert menu                         │")),
-			lipgloss.PlaceHorizontal(w, lipgloss.Center, styleDim.Render("├──────────────────────────────────────┤")),
-			lipgloss.PlaceHorizontal(w, lipgloss.Center, ""),
-			lipgloss.PlaceHorizontal(w, lipgloss.Center, styleAccent.Render("↑↓")+styleMuted.Render("  select target")),
-			lipgloss.PlaceHorizontal(w, lipgloss.Center, styleAccent.Render("enter")+styleMuted.Render("  start conversion")),
-			lipgloss.PlaceHorizontal(w, lipgloss.Center, styleAccent.Render("tab")+styleMuted.Render("  toggle locked targets")),
-			lipgloss.PlaceHorizontal(w, lipgloss.Center, styleAccent.Render("esc")+styleMuted.Render("  new file / cancel")),
-			lipgloss.PlaceHorizontal(w, lipgloss.Center, styleAccent.Render("o")+styleMuted.Render("  open output folder (done)")),
-			lipgloss.PlaceHorizontal(w, lipgloss.Center, styleAccent.Render("r")+styleMuted.Render("  retry (error)")),
-			lipgloss.PlaceHorizontal(w, lipgloss.Center, styleAccent.Render("ctrl+c")+styleMuted.Render("  cancel / quit")),
-			lipgloss.PlaceHorizontal(w, lipgloss.Center, styleAccent.Render("q")+styleMuted.Render("  quit")),
-		)
+		rows = [][2]string{
+			{"↑↓ jk", "select target"},
+			{"g G", "first / last"},
+			{"enter", "convert"},
+			{"/", "filter targets"},
+			{"tab", "show locked"},
+			{"esc", "new file / cancel"},
+			{"o", "open folder"},
+			{"r", "retry"},
+			{"q", "quit"},
+			{"f1 ?", "close help"},
+		}
 	}
-
-	lines = append(lines, "")
-	// Bottom hint.
-	hint := styleDim.Render("press f1 again to close")
-	lines = append(lines, lipgloss.PlaceHorizontal(w, lipgloss.Center, hint))
-	lines = append(lines, lipgloss.PlaceHorizontal(w, lipgloss.Center, titleStyle.Render("╰──────────────────────────────────────╯")))
-
-	frame := strings.Join(lines, "\n")
-	return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, frame)
+	boxW := w - 6
+	if boxW > 44 {
+		boxW = 44
+	}
+	if boxW < 14 {
+		boxW = 14
+	}
+	var b strings.Builder
+	b.WriteString(styleLabel.Render("keys") + "\n\n")
+	for _, r := range rows {
+		b.WriteString(trunc(key(r[0], r[1]), boxW) + "\n")
+	}
+	b.WriteString("\n" + trunc(styleDim.Render("esc closes this panel"), boxW))
+	box := lipgloss.NewStyle().
+		Border(lipgloss.RoundedBorder()).
+		BorderForeground(colDim).
+		Padding(0, 2).
+		Width(boxW).
+		Render(b.String())
+	return lipgloss.Place(m.width, m.height, lipgloss.Center, lipgloss.Center, box)
 }
 
 func (m *model) contentWidth() int {
 	w := m.width
-	if w > 100 {
-		w = 100
+	if w > 96 {
+		w = 96
 	}
 	if w < 20 {
 		w = 20
@@ -865,9 +922,13 @@ func (m *model) contentWidth() int {
 }
 
 func (m *model) header(w int) string {
-	left := styleAccent.Render("file-tui") + styleDim.Render("  ·  ") + styleMuted.Render("local converter")
-	right := styleMuted.Render(m.stateLabel())
+	left := styleAccent.Render("◆ file-tui") + styleDim.Render("  ·  ") + styleMuted.Render("local converter")
+	right := m.stateStyle().Render("● " + m.stateLabel())
 	gap := w - lipgloss.Width(left) - lipgloss.Width(right)
+	if gap < 1 {
+		left = trunc(left, w-lipgloss.Width(right)-1)
+		gap = w - lipgloss.Width(left) - lipgloss.Width(right)
+	}
 	if gap < 1 {
 		gap = 1
 	}
@@ -892,10 +953,25 @@ func (m *model) stateLabel() string {
 	return ""
 }
 
+func (m *model) stateStyle() lipgloss.Style {
+	switch m.st {
+	case stRunning:
+		return styleAccent
+	case stDone:
+		return styleSuccess
+	case stError:
+		return styleError
+	default:
+		return styleMuted
+	}
+}
+
 func (m *model) emptyZone(w int) string {
 	inside := lipgloss.JoinVertical(lipgloss.Center,
 		stylePrimary.Render("drop a file here"),
-		styleMuted.Render("or paste a path below"),
+		styleMuted.Render("or type its path below"),
+		styleDim.Render(""),
+		styleDim.Render("images · video · audio · documents · archives"),
 	)
 	return lipgloss.PlaceHorizontal(w, lipgloss.Center, inside)
 }
@@ -909,41 +985,70 @@ func (m *model) inputLine(w int) string {
 	if (m.spin/5)%2 == 1 {
 		cursor = " "
 	}
-	return styleAccent.Render("›  ") + trunc(text, w-6) + styleAccent.Render(cursor)
+	return styleAccent.Render("› ") + truncMiddle(text, w-3) + styleAccent.Render(cursor)
 }
 
 func (m *model) sourceSection(w int) []string {
-	meta := m.kind.Label
+	parts := []string{m.kind.Label}
 	if m.size > 0 {
-		meta += "  ·  " + humanSize(m.size)
+		parts = append(parts, humanSize(m.size))
 	}
 	if m.info != "" {
-		meta += "  ·  " + m.info
+		parts = append(parts, m.info)
 	}
-
+	meta := strings.Join(parts, "  ·  ")
+	head := styleLabel.Render("source") + styleDim.Render("  ·  ") + styleMuted.Render(trunc(meta, w-10))
 	return []string{
-		styleLabel.Render("source"),
-		stylePrimary.Render(trunc(m.src, w-2)),
-		styleMuted.Render("  " + trunc(meta, w-4)),
+		head,
+		stylePrimary.Render(truncMiddle(m.src, w)),
 	}
 }
 
 func (m *model) targetsSection(w int, firstRowY int) string {
 	var lines []string
-	lines = append(lines, styleLabel.Render("convert to"))
+	head := styleLabel.Render("convert to")
+	if len(m.targets) > 0 {
+		word := "targets"
+		if len(m.targets) == 1 {
+			word = "target"
+		}
+		head += styleDim.Render("  ·  ") + styleMuted.Render(fmt.Sprintf("%d %s", len(m.targets), word))
+	}
+	if m.filter != "" {
+		head += styleDim.Render("  ·  ") + styleAccent.Render(`"`+trunc(m.filter, 24)+`"`)
+	}
+	lines = append(lines, head)
+	if m.filtering || m.filter != "" {
+		cursor := "█"
+		if (m.spin/5)%2 == 1 {
+			cursor = " "
+		}
+		line := styleAccent.Render("/ ") + trunc(m.filter, w-8) + styleAccent.Render(cursor)
+		if !m.filtering {
+			line += styleDim.Render("  esc clear")
+		}
+		lines = append(lines, line)
+	}
 
 	if len(m.targets) == 0 {
-		lines = append(lines, "", styleMuted.Render("no logical targets for this file"))
+		msg := "no logical targets for this file"
+		if m.filter != "" {
+			msg = "no targets match this filter"
+		}
+		lines = append(lines, "", styleMuted.Render(msg))
 		return strings.Join(lines, "\n")
 	}
 
-	maxRows := m.height - 10
+	maxRows := m.height - firstRowY - 8
 	if maxRows < 3 {
 		maxRows = 3
 	}
-	cap := 12
+	cap := 14
 	if m.compact {
 		cap = m.height - 8
+		if cap < 3 {
+			cap = 3
+		}
 	}
 	if maxRows > cap {
 		maxRows = cap
@@ -958,16 +1063,16 @@ func (m *model) targetsSection(w int, firstRowY int) string {
 		end = len(m.targets)
 	}
 
+	rowStart := firstRowY + len(lines)
 	for i := start; i < end; i++ {
 		lines = append(lines, m.renderRow(i, w))
 		if m.st == stReady {
-			// The label line sits at firstRowY, target rows start one line below.
-			m.hits = append(m.hits, hit{y: firstRowY + 1 + (i - start), i: i})
+			m.hits = append(m.hits, hit{y: rowStart + (i - start), i: i})
 		}
 	}
 
 	if len(m.targets) > maxRows {
-		lines = append(lines, styleMuted.Render(fmt.Sprintf("  %d of %d — scroll", m.sel+1, len(m.targets))))
+		lines = append(lines, styleDim.Render(fmt.Sprintf("  %d–%d of %d", start+1, end, len(m.targets))))
 	}
 
 	return strings.Join(lines, "\n")
@@ -977,55 +1082,69 @@ func (m *model) renderRow(i, w int) string {
 	t := m.targets[i]
 	avail, reason := t.Available(m.tools)
 
-	mark := "  "
-	if i == m.sel {
-		mark = "▸ "
-	}
-	status := "ready"
+	right := ""
 	if !avail {
-		status = "locked · " + reason
+		right = "locked · " + reason
 	} else if m.st == stRunning && i == m.sel {
-		status = "working"
+		right = "working"
+	}
+	if lipgloss.Width(right) > w/2 {
+		right = trunc(right, w/2)
 	}
 
-	left := fmt.Sprintf("%s%-7s %s", mark, t.Label, t.Desc)
+	desc := t.Desc
 	if t.Warn != "" {
-		left += "  (" + t.Warn + ")"
+		desc += " (" + t.Warn + ")"
 	}
+	label := padRight(t.Label, 7)
+	maxDesc := w - lipgloss.Width(right) - 2 - 10
+	if maxDesc < 4 {
+		maxDesc = 4
+	}
+	desc = trunc(desc, maxDesc)
 
-	statusW := lipgloss.Width(status)
-	if statusW > w-12 {
-		status = trunc(status, w-12)
-		statusW = lipgloss.Width(status)
+	leftPlain := "  " + label + " " + desc
+	if i == m.sel {
+		leftPlain = "▌ " + label + " " + desc
 	}
-	leftW := w - statusW - 2
+	leftW := w - lipgloss.Width(right) - 2
 	if leftW < 8 {
 		leftW = 8
 	}
-	left = padRight(trunc(left, leftW), leftW)
-	plain := left + "  " + status
+	leftPlain = padRight(trunc(leftPlain, leftW), leftW)
+	plain := leftPlain + "  " + right
 
 	if i == m.sel {
-		fg := colFg
-		if !avail {
-			fg = colDim
+		if avail {
+			return styleSelectedRow.Foreground(colAccent).Render("▌") + styleSelectedRow.Render(plain[len("▌"):])
 		}
-		return styleSelected.Foreground(fg).Render(plain)
+		return styleSelectedRow.Render(plain)
 	}
-	leftPart := stylePrimary.Render(left)
-	statusPart := styleSuccess.Render(status)
+
+	mark := "  "
+	descW := leftW - 10
+	if descW < 4 {
+		descW = 4
+	}
+	descStyled := styleMuted.Render(trunc(desc, descW))
+	gap := leftW - 10 - lipgloss.Width(descStyled)
+	if gap < 0 {
+		gap = 0
+	}
+	leftPart := styleDim.Render(mark) + stylePrimary.Render(label) + " " + descStyled + strings.Repeat(" ", gap)
+	rightPart := styleDim.Render(right)
 	if !avail {
-		leftPart = styleMuted.Render(left)
-		statusPart = styleMuted.Render(status)
+		leftPart = styleMuted.Render(leftPlain)
+		rightPart = styleMuted.Render(right)
 	}
-	return leftPart + "  " + statusPart
+	return leftPart + "  " + rightPart
 }
 
 func (m *model) outputLine(w int) string {
 	if m.out == "" {
-		return styleMuted.Render("output: —")
+		return styleLabel.Render("output:") + "  " + styleMuted.Render("—")
 	}
-	return styleLabel.Render("output:") + "  " + stylePrimary.Render(trunc(m.out, w-12))
+	return styleLabel.Render("output:") + "  " + stylePrimary.Render(truncMiddle(m.out, w-10))
 }
 
 func (m *model) progressLine(w int) string {
@@ -1034,44 +1153,67 @@ func (m *model) progressLine(w int) string {
 		label = "converting"
 	}
 	sp := spinFrames[m.spin%len(spinFrames)]
-	elapsed := time.Since(m.started).Round(time.Second).String()
-	if m.prog.Percent >= 0 {
-		bar := progressBar(m.prog.Percent, 24)
-		return styleAccent.Render(sp+" ") + padRight(trunc(label, 22), 22) + "  " +
-			bar + "  " + stylePrimary.Render(fmt.Sprintf("%3d%%", m.prog.Percent)) + "  " + styleMuted.Render(elapsed)
+	elapsed := time.Duration(0)
+	if !m.started.IsZero() {
+		elapsed = time.Since(m.started)
 	}
-	bar := sliderBar(m.spin, 24)
-	return styleAccent.Render(sp+" ") + padRight(trunc(label, 22), 22) + "  " +
-		bar + "  " + styleMuted.Render(elapsed)
+	barW := w - 46
+	if barW < 10 {
+		barW = 10
+	}
+	if barW > 24 {
+		barW = 24
+	}
+	if m.prog.Percent >= 0 {
+		eta := ""
+		pct := m.prog.Percent
+		if pct > 0 && pct < 100 {
+			remain := time.Duration(float64(elapsed) / float64(pct) * float64(100-pct))
+			eta = "  ~" + remain.Round(time.Second).String()
+		}
+		return styleAccent.Render(sp+" ") + padRight(trunc(label, 18), 18) + "  " +
+			progressBar(pct, barW) + "  " + stylePrimary.Render(fmt.Sprintf("%3d%%", pct)) +
+			"  " + styleMuted.Render(elapsed.Round(time.Second).String()) + styleDim.Render(eta)
+	}
+	bar := sliderBar(m.spin, barW)
+	return styleAccent.Render(sp+" ") + padRight(trunc(label, 18), 18) + "  " +
+		bar + "  " + styleMuted.Render(elapsed.Round(time.Second).String())
 }
 
 func (m *model) resultSection(w int) string {
 	name := filepath.Base(strings.ReplaceAll(m.res.Out, "-<page>", ""))
 	meta := humanSize(m.res.Size) + "  ·  " + m.res.Elapsed.Round(100*time.Millisecond).String()
 	return strings.Join([]string{
-		styleSuccess.Render("✓  converted"),
+		styleSuccess.Render("✓") + stylePrimary.Render("  converted"),
 		"",
-		stylePrimary.Render(trunc(name, w-2)),
-		styleMuted.Render("  " + trunc(m.res.Out, w-4)),
-		styleMuted.Render("  " + meta),
+		stylePrimary.Render(truncMiddle(name, w)),
+		styleMuted.Render(truncMiddle(m.res.Out, w)),
+		styleDim.Render(meta),
 	}, "\n")
 }
 
 func (m *model) footer(w int) string {
-	var items []string
-	switch m.st {
-	case stEmpty:
-		items = []string{styleDim.Render("enter"), styleMuted.Render("load"), styleDim.Render("ctrl+c"), styleMuted.Render("quit")}
-	case stReady:
-		items = []string{styleDim.Render("↑↓"), styleMuted.Render("select"), styleDim.Render("enter"), styleMuted.Render("start"), styleDim.Render("⇥"), styleMuted.Render("locked"), styleDim.Render("esc"), styleMuted.Render("change"), styleDim.Render("q"), styleMuted.Render("quit")}
-	case stRunning:
-		items = []string{styleDim.Render("esc"), styleDim.Render("ctrl+c"), styleMuted.Render("cancel")}
-	case stDone:
-		items = []string{styleDim.Render("o"), styleMuted.Render("open folder"), styleDim.Render("esc"), styleMuted.Render("new file"), styleDim.Render("q"), styleMuted.Render("quit")}
-	case stError:
-		items = []string{styleDim.Render("r"), styleMuted.Render("retry"), styleDim.Render("esc"), styleMuted.Render("back"), styleDim.Render("q"), styleMuted.Render("quit")}
+	type hint struct{ key, desc string }
+	var items []hint
+	switch {
+	case m.st == stReady && m.filtering:
+		items = []hint{{"type", "filter"}, {"↑↓", "select"}, {"enter", "convert"}, {"esc", "clear"}}
+	case m.st == stEmpty:
+		items = []hint{{"enter", "load"}, {"tab", "complete"}, {"f1", "help"}, {"ctrl+c", "quit"}}
+	case m.st == stReady:
+		items = []hint{{"↑↓", "select"}, {"enter", "convert"}, {"/", "filter"}, {"tab", "locked"}, {"esc", "new"}, {"?", "help"}, {"q", "quit"}}
+	case m.st == stRunning:
+		items = []hint{{"esc", "cancel"}, {"ctrl+c", "cancel"}}
+	case m.st == stDone:
+		items = []hint{{"o", "open folder"}, {"enter", "new file"}, {"q", "quit"}}
+	case m.st == stError:
+		items = []hint{{"r", "retry"}, {"enter", "back"}, {"q", "quit"}}
 	}
-	return strings.Join(items, "  ")
+	parts := make([]string, 0, len(items))
+	for _, it := range items {
+		parts = append(parts, styleDim.Render(it.key)+" "+styleMuted.Render(it.desc))
+	}
+	return trunc(strings.Join(parts, "   "), w)
 }
 
 var (
@@ -1083,15 +1225,15 @@ var (
 	colYellow = lipgloss.Color("#e5c07b") // soft yellow
 	colRed    = lipgloss.Color("#e06c75") // muted red
 
-	stylePrimary  lipgloss.Style
-	styleMuted    lipgloss.Style
-	styleDim      lipgloss.Style
-	styleAccent   lipgloss.Style
-	styleSuccess  lipgloss.Style
-	styleWarning  lipgloss.Style
-	styleError    lipgloss.Style
-	styleLabel    lipgloss.Style
-	styleSelected lipgloss.Style
+	stylePrimary     lipgloss.Style
+	styleMuted       lipgloss.Style
+	styleDim         lipgloss.Style
+	styleAccent      lipgloss.Style
+	styleSuccess     lipgloss.Style
+	styleWarning     lipgloss.Style
+	styleError       lipgloss.Style
+	styleLabel       lipgloss.Style
+	styleSelectedRow lipgloss.Style
 
 	spinFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
 )
@@ -1101,19 +1243,21 @@ func init() {
 }
 
 type palette struct {
-	fg, muted, dim, accent, green, yellow, red string
+	fg, muted, dim, accent, green, yellow, red, sel string
 }
 
 // palettes maps a theme name to a color set. Unknown and "auto" fall back to
 // the default dark palette.
 var palettes = map[string]palette{
-	"dark":       {"#d4d4d4", "#858585", "#5c5c5c", "#f5871f", "#4caf50", "#e5c07b", "#e06c75"},
-	"auto":       {"#d4d4d4", "#858585", "#5c5c5c", "#f5871f", "#4caf50", "#e5c07b", "#e06c75"},
-	"light":      {"#2b2b2b", "#6b6b6b", "#9a9a9a", "#c05621", "#2e7d32", "#9a7b1a", "#c0392b"},
-	"catppuccin": {"#cdd6f4", "#a6adc8", "#6c7086", "#fab387", "#a6e3a1", "#f9e2af", "#f38ba8"},
-	"nord":       {"#d8dee9", "#8fbcbb", "#495670", "#88c0d0", "#a3be8c", "#ebcb8b", "#bf616a"},
-	"dracula":    {"#f8f8f2", "#6272a4", "#44475a", "#bd93f9", "#50fa7b", "#f1fa8c", "#ff5555"},
+	"dark":       {"#d4d4d4", "#858585", "#5c5c5c", "#f5871f", "#4caf50", "#e5c07b", "#e06c75", "#262626"},
+	"auto":       {"#d4d4d4", "#858585", "#5c5c5c", "#f5871f", "#4caf50", "#e5c07b", "#e06c75", "#262626"},
+	"light":      {"#2b2b2b", "#6b6b6b", "#9a9a9a", "#c05621", "#2e7d32", "#9a7b1a", "#c0392b", "#e6e6e6"},
+	"catppuccin": {"#cdd6f4", "#a6adc8", "#6c7086", "#fab387", "#a6e3a1", "#f9e2af", "#f38ba8", "#313244"},
+	"nord":       {"#d8dee9", "#8fbcbb", "#495670", "#88c0d0", "#a3be8c", "#ebcb8b", "#bf616a", "#3b4252"},
+	"dracula":    {"#f8f8f2", "#6272a4", "#44475a", "#bd93f9", "#50fa7b", "#f1fa8c", "#ff5555", "#44475a"},
 }
+
+var colSel = lipgloss.Color("#262626")
 
 func applyTheme(name string) {
 	p, ok := palettes[name]
@@ -1123,6 +1267,7 @@ func applyTheme(name string) {
 	colFg, colMuted, colDim = lipgloss.Color(p.fg), lipgloss.Color(p.muted), lipgloss.Color(p.dim)
 	colAccent, colGreen = lipgloss.Color(p.accent), lipgloss.Color(p.green)
 	colYellow, colRed = lipgloss.Color(p.yellow), lipgloss.Color(p.red)
+	colSel = lipgloss.Color(p.sel)
 	rebuildStyles()
 }
 
@@ -1135,7 +1280,7 @@ func rebuildStyles() {
 	styleWarning = lipgloss.NewStyle().Foreground(colYellow)
 	styleError = lipgloss.NewStyle().Foreground(colRed)
 	styleLabel = lipgloss.NewStyle().Foreground(colMuted).Bold(true)
-	styleSelected = lipgloss.NewStyle().Foreground(colAccent).Bold(true)
+	styleSelectedRow = lipgloss.NewStyle().Foreground(colFg).Background(colSel).Bold(true)
 }
 
 func trunc(s string, w int) string {
@@ -1145,11 +1290,26 @@ func trunc(s string, w int) string {
 	if lipgloss.Width(s) <= w {
 		return s
 	}
-	r := []rune(s)
-	for len(r) > 0 && lipgloss.Width(string(r))+1 > w {
-		r = r[:len(r)-1]
+	return ansi.Truncate(s, w, "…")
+}
+
+// truncMiddle keeps the start and end of a path, where the useful parts live.
+func truncMiddle(s string, w int) string {
+	if w <= 0 {
+		return ""
 	}
-	return string(r) + "…"
+	if lipgloss.Width(s) <= w {
+		return s
+	}
+	if w < 5 {
+		return trunc(s, w)
+	}
+	keep := w - 1
+	left := keep * 2 / 3
+	right := keep - left
+	prefix := ansi.Truncate(s, left, "")
+	suffix := ansi.TruncateLeft(s, ansi.StringWidth(s)-right, "")
+	return prefix + "…" + suffix
 }
 
 func padRight(s string, w int) string {

@@ -12,23 +12,23 @@ import (
 
 // Config holds all user-configurable settings.
 type Config struct {
-	Output   OutputConfig   `toml:"output"`
-	Extract  ExtractConfig  `toml:"extraction"`
-	UI       UIConfig       `toml:"ui"`
-	Tools    ToolsConfig    `toml:"tools"`
-	Presets  map[string]PresetConfig `toml:"presets"`
+	Output  OutputConfig            `toml:"output"`
+	Extract ExtractConfig           `toml:"extraction"`
+	UI      UIConfig                `toml:"ui"`
+	Tools   ToolsConfig             `toml:"tools"`
+	Presets map[string]PresetConfig `toml:"presets"`
 }
 
 // OutputConfig controls output file naming and location.
 type OutputConfig struct {
-	Dir    string `toml:"dir"`     // custom output directory (empty = beside source)
-	Naming string `toml:"naming"`  // template: {name}, {ext}, {date}, {hash}
+	Dir    string `toml:"dir"`    // custom output directory (empty = beside source)
+	Naming string `toml:"naming"` // template: {name}, {ext}, {date}, {hash}
 }
 
 // ExtractConfig controls archive extraction limits.
 type ExtractConfig struct {
-	MaxMB     int64 `toml:"max_mb"`       // max extracted bytes in MiB (0 = default 2048)
-	MaxEntries int  `toml:"max_entries"`  // max archive entries (0 = default 200000)
+	MaxMB      int64 `toml:"max_mb"`      // max extracted bytes in MiB (0 = default 2048)
+	MaxEntries int   `toml:"max_entries"` // max archive entries (0 = default 200000)
 }
 
 // UIConfig controls UI behavior and appearance.
@@ -45,9 +45,9 @@ type ToolsConfig struct {
 
 // PresetConfig defines a named conversion preset.
 type PresetConfig struct {
-	Targets     []string          `toml:"targets"`      // output extensions
-	MagickArgs  map[string]string `toml:"magick_args"`  // per-target ImageMagick args
-	FFmpegArgs  map[string]string `toml:"ffmpeg_args"`  // per-target ffmpeg args
+	Targets    []string          `toml:"targets"`     // output extensions
+	MagickArgs map[string]string `toml:"magick_args"` // per-target ImageMagick args
+	FFmpegArgs map[string]string `toml:"ffmpeg_args"` // per-target ffmpeg args
 }
 
 // DefaultConfig returns the default configuration.

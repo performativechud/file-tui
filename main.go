@@ -12,10 +12,11 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 )
 
-const version = "0.1.0"
+const version = "0.2.0"
 
 func main() {
 	initial := ""
+	target := ""
 	configPath := ""
 	createConfig := false
 	presetName := ""
@@ -53,6 +54,14 @@ func main() {
 					fmt.Fprintln(os.Stderr, "file-tui: --preset requires a name")
 					os.Exit(2)
 				}
+			case "-t", "--to":
+				if i+1 < len(args) {
+					target = args[i+1]
+					i++
+				} else {
+					fmt.Fprintln(os.Stderr, "file-tui: --to requires a format")
+					os.Exit(2)
+				}
 			default:
 				fmt.Fprintf(os.Stderr, "unknown flag: %s\n", a)
 				os.Exit(2)
@@ -61,6 +70,11 @@ func main() {
 		}
 		if initial == "" {
 			initial = a
+		} else if target == "" {
+			target = a
+		} else {
+			fmt.Fprintf(os.Stderr, "file-tui: unexpected argument %q\n", a)
+			os.Exit(2)
 		}
 	}
 
@@ -99,6 +113,17 @@ func main() {
 	}
 
 	tools := probeTools()
+	if target != "" {
+		if initial == "" {
+			fmt.Fprintln(os.Stderr, "file-tui: no input file given")
+			os.Exit(2)
+		}
+		if err := runHeadless(initial, target, tools, cfg, preset); err != nil {
+			fmt.Fprintln(os.Stderr, "file-tui:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	m := newModel(initial, tools, cfg, preset)
 	p := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion())
 	m.send = p.Send
@@ -111,11 +136,18 @@ func main() {
 func printHelp() {
 	fmt.Println("file-tui — convert a dropped or passed file")
 	fmt.Println()
-	fmt.Println("usage: file-tui [flags] [file]")
+	fmt.Println("usage: file-tui [flags] [file] [format]")
+	fmt.Println()
+	fmt.Println("examples:")
+	fmt.Println("  file-tui                      open the picker")
+	fmt.Println("  file-tui photo.png            open a file in the picker")
+	fmt.Println("  file-tui photo.png webp       convert directly, print output path")
+	fmt.Println("  file-tui video.mkv -t mp4     same, with an explicit flag")
 	fmt.Println()
 	fmt.Println("flags:")
 	fmt.Println("  -h, --help            show this help")
 	fmt.Println("  -v, --version         print version")
+	fmt.Println("  -t, --to FORMAT       output format for direct conversion")
 	fmt.Println("  -c, --config PATH     use config file at PATH")
 	fmt.Println("      --create-config   create default config file and exit")
 	fmt.Println("      --preset NAME     use named conversion preset")

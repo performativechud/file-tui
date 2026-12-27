@@ -23,7 +23,9 @@
 - **Magic-byte detection** — identifies files by content, not extension.
 - **Smart targets** — only logically valid conversions are offered.
 - **No overwrites** — collisions become `-2`, `-3`, …
-- **Claude Code-inspired TUI** — calm, muted palette, vertical centering.
+- **Calm TUI** — one panel, responsive layout, muted palette, six themes.
+- **Direct conversion** — `file-tui photo.png webp` skips the picker and prints the path.
+- **Filter and vim keys** — `/` narrows targets, `j/k`, `g/G`, `Home/End` navigate.
 - **Path autocomplete** — directories and files, with `~` expansion.
 - **Archive safety** — byte and entry caps on extraction.
 - **Cancellation** — `Esc` / `Ctrl+C` kills the whole process tree.
@@ -62,26 +64,43 @@ cd packaging/aur && makepkg -si
 ## Usage
 
 ```bash
-file-tui                # empty UI, paste a path
-file-tui <file>         # open with file loaded
-file-tui -- <file>      # end-of-options marker
-file-tui --version      # print version
+file-tui                     # empty UI, paste a path
+file-tui <file>              # open with file loaded
+file-tui <file> <format>     # convert directly, print output path
+file-tui <file> -t <format>  # same, explicit flag
+file-tui -- <file>           # end-of-options marker
+file-tui --version           # print version
+```
+
+Direct conversion is script-friendly: progress goes to stderr, the output path
+goes to stdout. Common aliases work (`jpeg`, `tif`, `tgz`, `txz`, `md` …).
+
+```bash
+file-tui shot.png webp
+# → /home/me/shot/file-tui-shot.webp
 ```
 
 ### Keys
 
 | State | Keys |
 |---|---|
-| empty | paste path · `enter` load · `ctrl+c` quit |
-| ready | `↑↓` select · `enter` convert · `tab` locked targets · `esc` new file · `q` quit |
+| empty | paste path · `enter` load · `tab` complete · `f1` help · `ctrl+c` quit |
+| ready | `↑↓`/`j/k` select · `g/G` first/last · `enter` convert · `/` filter · `tab` locked targets · `esc` new file · `q` quit |
+| filter | type to narrow · `enter` convert · `esc` clear |
 | running | `esc` / `ctrl+c` cancel |
-| done | `o` open folder · `esc` new file · `q` quit |
-| error | `r` retry · `esc` back · `q` quit |
+| done | `o` open folder · `enter`/`esc` new file · `q` quit |
+| error | `r` retry · `enter`/`esc` back · `q` quit |
 
 ### Output
 
 Written beside the source as `file-tui-<name>.<ext>`. Multi-page PDF output is
 `file-tui-<name>-1.png`, `-2.png`, …
+
+## Configuration
+
+Run `file-tui --create-config` to write a commented TOML config. Themes:
+`auto`, `dark`, `light`, `catppuccin`, `nord`, `dracula`. Naming templates
+support `{name}`, `{ext}`, `{date}`, `{time}`, and `{hash}`.
 
 ## Dependencies
 

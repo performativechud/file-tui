@@ -189,9 +189,11 @@ graph TB
 
 | File | Purpose |
 |---|---|
-| `main.go` | Entry point, flag parsing, Bubble Tea program setup, `internal/boot` import |
-| `ui.go` | Bubble Tea model, `Update`, `View`, all rendering, hitbox computation, keyboard/mouse handling |
+| `main.go` | Entry point, flag parsing, direct-conversion dispatch, Bubble Tea program setup, `internal/boot` import |
+| `cli.go` | Headless conversion (`file-tui <file> <format>`), target aliases, terminal progress |
+| `ui.go` | Bubble Tea model, `Update`, `View`, all rendering, target filter, hitbox computation, keyboard/mouse handling |
 | `convert.go` | `convert()` dispatcher, engine args, progress reporting, output naming, staging/cleanup |
+| `data.go` | CSV/TSV/JSON table conversion |
 | `detect.go` | Magic-byte file type detection, extension tiebreaking |
 | `formats.go` | Declarative conversion matrix, `Targets`, `Tools.has()` availability |
 | `probe.go` | Binary probing (magick formats, ffmpeg encoders, tesseract langs, PDF engines) |

@@ -20,12 +20,15 @@ func probeInfo(p string, k Kind, tools *Tools) string {
 			// Feed the file via stdin so a filename containing "[" or "]" is
 			// never interpreted as an ImageMagick frame selector or coder.
 			if f, err := os.Open(p); err == nil {
-				cmd := exec.CommandContext(ctx, "magick", "identify", "-format", "%wx%h", "fd:0")
+				cmd := exec.CommandContext(ctx, "magick", "identify", "-format", "%wx%h\n", "fd:0")
 				cmd.Stdin = f
 				out, err := cmd.Output()
 				_ = f.Close()
 				if err == nil {
-					return strings.TrimSpace(string(out))
+					// Animated files yield one line per frame; the first is enough.
+					if line, _, _ := strings.Cut(strings.TrimSpace(string(out)), "\n"); line != "" {
+						return line
+					}
 				}
 			}
 		}
